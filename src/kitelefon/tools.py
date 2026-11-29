@@ -6,7 +6,12 @@ from pydantic import BaseModel, ValidationError
 
 from kitelefon.agents.recipes import EINHEITEN
 from kitelefon.agents.weather import GET_WEATHER_TOOL_SCHEMA
-from kitelefon.personen import EMPFAENGER, empfaenger_auswahl
+from kitelefon.personen import (
+    EMPFAENGER,
+    mail_namen_auswahl,
+    mail_ziel_fehler,
+    mail_ziel_pruefen,
+)
 from kitelefon.tasks import TaskSink
 
 DELEGATE_TASK_TOOL_SCHEMA: dict[str, Any] = {
@@ -29,8 +34,8 @@ DELEGATE_TASK_TOOL_SCHEMA: dict[str, Any] = {
         "Ergebnis vor), 'elektra' (Kuvert auf dem Sprachgerät im Wohnzimmer, "
         "ein Tipp liest vor) oder 'email'. Frag nach, wenn es nicht klar ist. "
         "Bei 'email' gehört in deliver_to "
-        + empfaenger_auswahl(EMPFAENGER, "eine Mailadresse")
-        + "."
+        + mail_namen_auswahl(EMPFAENGER)
+        + ". Andere Adressen werden abgelehnt."
     ),
     "parameters": {
         "type": "object",
@@ -359,7 +364,8 @@ ZUSTELLUNG_AENDERN_TOOL_SCHEMA = {
             "deliver_to": {
                 "type": "string",
                 "description": (
-                    "Nur bei 'email': " + empfaenger_auswahl(EMPFAENGER, "eine Mailadresse") + ". "
+                    "Nur bei 'email': " + mail_namen_auswahl(EMPFAENGER) + ". "
+                    "Andere Adressen werden abgelehnt. "
                     "Leer heisst: an den Standardempfaenger."
                 ),
             },
@@ -384,7 +390,8 @@ ERGEBNIS_PER_MAIL_TOOL_SCHEMA = {
             "an": {
                 "type": "string",
                 "description": (
-                    "Empfaenger: " + empfaenger_auswahl(EMPFAENGER, "eine Mailadresse") + ". "
+                    "Empfaenger: " + mail_namen_auswahl(EMPFAENGER) + ". "
+                    "Andere Adressen werden abgelehnt. "
                     "Leer heisst: an den Standardempfaenger."
                 ),
             },
@@ -586,11 +593,17 @@ def handle_delegate_task(raw_args: dict[str, Any], queue: TaskSink) -> dict[str,
     except ValidationError as e:
         return {"ok": False, "error": str(e)}
 
+    deliver_to = args.deliver_to
+    if args.deliver_via == "email" and (deliver_to or "").strip():
+        deliver_to = mail_ziel_pruefen(deliver_to)
+        if deliver_to is None:
+            return {"ok": False, "error": mail_ziel_fehler()}
+
     task_id = queue.enqueue(
         agent_type=args.agent_type,
         description=args.description,
         deliver_via=args.deliver_via,
-        deliver_to=args.deliver_to,
+        deliver_to=deliver_to,
         payload=raw_args,
     )
     return {
@@ -626,7 +639,14 @@ def handle_zustellung_aendern(raw_args: dict[str, Any], queue: TaskSink) -> dict
     except ValidationError as e:
         return {"ok": False, "error": str(e)}
 
-    ok = queue.zustellung_aendern(args.task_id, args.deliver_via, args.deliver_to or "")
+    deliver_to = args.deliver_to or ""
+    if args.deliver_via == "email" and deliver_to.strip():
+        geprueft = mail_ziel_pruefen(deliver_to)
+        if geprueft is None:
+            return {"ok": False, "error": mail_ziel_fehler()}
+        deliver_to = geprueft
+
+    ok = queue.zustellung_aendern(args.task_id, args.deliver_via, deliver_to)
     if not ok:
         return {
             "ok": False,

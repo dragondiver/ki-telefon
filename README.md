@@ -160,6 +160,16 @@ Hardware ist als separates Vorhaben geplant, `tasks.db` bleibt der stabile
 Vertrag dazwischen. Details:
 `docs/superpowers/specs/2026-08-09-delegations-schnittstelle-design.md`.
 
+Mails gehen nur an die Namen aus `KITELEFON_PERSONEN` und an Adressen aus
+`NOTIFY_ERLAUBTE_ADRESSEN` (kommagetrennt, Groß-/Kleinschreibung egal, leer heißt
+keine freie Adresse; derselbe Name wie im heim-agent). Gilt für `deliver_to` bei
+`delegate_task` und `zustellung_aendern` sowie für `an` bei `ergebnis_per_mail`.
+Jedes andere Ziel lehnt das Werkzeug mit einer Fehlermeldung ab, ohne etwas
+anzulegen oder zu ändern; die erlaubten Adressen stehen nicht in der Meldung. Ein
+leeres Ziel bedeutet weiter den Standardempfänger. Die Aufrufe im Code, die das
+Ziel fest setzen (Auswertungsmail des Sprachkurses), gehen am Werkzeug vorbei und
+sind nicht betroffen.
+
 ### Wetter und Wohnort
 
 `get_weather` fragt Open-Meteo (ohne Schlüssel). Wetterfragen laufen laut Prompt
