@@ -198,7 +198,8 @@ class MerkQueue(TaskQueue):
         return self.antwort
 
 
-async def test_mailwunsch_reicht_das_ergebnis_nach(tmp_path):
+async def test_mailwunsch_reicht_das_ergebnis_nach(tmp_path, monkeypatch):
+    monkeypatch.setattr("kitelefon.personen.EMPFAENGER", ["paula"])
     q = MerkQueue(tmp_path / "tasks.db")
     cm = CallManager(
         hookswitch=SlowHookSwitch([]),
@@ -248,6 +249,29 @@ async def test_gescheiterte_nachreichung_wird_nicht_versprochen(tmp_path):
     antwort = await cm._tool_handler("ergebnis_per_mail", {"an": ""})
     assert antwort["ok"] is False
     assert "ehrlich" in antwort["error"]
+
+
+async def test_mailwunsch_an_fremde_adresse_wird_abgelehnt(tmp_path, monkeypatch):
+    monkeypatch.setattr("kitelefon.personen.EMPFAENGER", ["paula"])
+    monkeypatch.setattr("kitelefon.personen.ERLAUBTE_ADRESSEN", ["ok@example.com"])
+    q = MerkQueue(tmp_path / "tasks.db")
+    cm = CallManager(
+        hookswitch=SlowHookSwitch([]),
+        dialer=FakeDialer(None),
+        audio=FakeAudio(),
+        open_session=lambda r, a, t: FakeSession(),
+        queue=q,
+        bell=FakeBell(),
+        startup_ring=False,
+    )
+    cm._laufender_rueckruf = RUECKRUF
+    antwort = await cm._tool_handler("ergebnis_per_mail", {"an": "fremd@example.org"})
+    assert antwort["ok"] is False
+    assert "ok@example.com" not in antwort["error"]
+    assert q.nachgereicht == []
+    antwort = await cm._tool_handler("ergebnis_per_mail", {"an": " OK@Example.com "})
+    assert antwort["ok"] is True
+    assert q.nachgereicht == [(12, "ok@example.com")]
 
 
 def test_ergebnis_ist_inhalt_keine_anweisung():

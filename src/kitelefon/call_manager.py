@@ -44,6 +44,7 @@ from kitelefon.dialer import Dialer
 from kitelefon.haushalt import Haushalt
 from kitelefon.hookswitch import HookEvent, HookSwitch
 from kitelefon.netz_audio import GeraetBesetzt, NetzAudioIO, VerleihFehler
+from kitelefon.personen import mail_ziel_fehler, mail_ziel_pruefen
 from kitelefon.roles import ROLES, Role, bote_rolle, get_role
 from kitelefon.sprachkurs_call import SprachkursNichtVerfuegbar
 from kitelefon.tasks import TaskSink
@@ -1518,6 +1519,11 @@ class CallManager:
                 "es gerade kein Ergebnis zum Verschicken.",
             }
         an = str(args.get("an") or "").strip()
+        if an:
+            geprueft = mail_ziel_pruefen(an)
+            if geprueft is None:
+                return {"ok": False, "error": mail_ziel_fehler()}
+            an = geprueft
         geschafft = self._queue.nachtraeglich_per_mail(self._laufender_rueckruf.task_id, an)
         if not geschafft:
             return {

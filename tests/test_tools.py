@@ -94,9 +94,11 @@ class _Merker:
         return self.erfolg
 
 
-def test_zustellung_aendern_reicht_durch():
+def test_zustellung_aendern_reicht_durch(monkeypatch):
     """Am 14.08. sagte die Gaertnerin eine Mail zu und hatte kein Werkzeug."""
     from kitelefon.tools import handle_zustellung_aendern
+
+    monkeypatch.setattr("kitelefon.personen.EMPFAENGER", ["florian", "karin"])
 
     q = _Merker()
     out = handle_zustellung_aendern(
@@ -158,3 +160,95 @@ def test_gedaechtnis_gehoert_nicht_zu_delegate_task():
     assert "‚übernimm das‘" in text and "‚kümmer dich drum‘" in text
     namen = {s["name"] for s in ALL_TOOL_SCHEMAS}
     assert {"merke", "erinnere", "vergiss"} <= namen
+
+
+# --- Mailziele beschraenken (heim-agent#121) --------------------------------
+
+
+@pytest.fixture
+def erlaubt(monkeypatch):
+    monkeypatch.setattr("kitelefon.personen.EMPFAENGER", ["florian", "karin"])
+    monkeypatch.setattr("kitelefon.personen.ERLAUBTE_ADRESSEN", ["ok@example.com"])
+
+
+def _delegate(queue, deliver_to, via="email"):
+    return handle_delegate_task(
+        {"description": "x", "deliver_via": via, "deliver_to": deliver_to}, queue
+    )
+
+
+def test_delegate_fremde_adresse_abgelehnt_und_nichts_angelegt(queue, erlaubt):
+    out = _delegate(queue, "fremd@example.org")
+    assert out["ok"] is False
+    assert "florian" in out["error"] and "karin" in out["error"]
+    assert "ok@example.com" not in out["error"]
+    assert queue.list_pending() == []
+
+
+def test_delegate_gelistete_adresse_wird_angenommen(queue, erlaubt):
+    out = _delegate(queue, "  OK@Example.com ")
+    assert out["ok"] is True
+    assert queue.list_pending()[0]["deliver_to"] == "ok@example.com"
+
+
+def test_delegate_namen_wie_bisher(queue, erlaubt):
+    assert _delegate(queue, "Florian")["ok"] is True
+    assert _delegate(queue, "karin")["ok"] is True
+    assert [r["deliver_to"] for r in queue.list_pending()] == ["florian", "karin"]
+
+
+def test_delegate_leeres_ziel_bleibt_standardempfaenger(queue, erlaubt):
+    assert _delegate(queue, None)["ok"] is True
+    assert _delegate(queue, "")["ok"] is True
+
+
+def test_delegate_ohne_liste_keine_freie_adresse(queue, monkeypatch):
+    monkeypatch.setattr("kitelefon.personen.EMPFAENGER", ["florian"])
+    monkeypatch.setattr("kitelefon.personen.ERLAUBTE_ADRESSEN", [])
+    assert _delegate(queue, "ok@example.com")["ok"] is False
+    assert queue.list_pending() == []
+
+
+def test_delegate_adresse_bei_callback_wird_nicht_geprueft(queue, erlaubt):
+    assert _delegate(queue, "fremd@example.org", via="callback")["ok"] is True
+
+
+def test_zustellung_aendern_fremde_adresse_abgelehnt(erlaubt):
+    from kitelefon.tools import handle_zustellung_aendern
+
+    q = _Merker()
+    out = handle_zustellung_aendern(
+        {"task_id": 5, "deliver_via": "email", "deliver_to": "fremd@example.org"}, q
+    )
+    assert out["ok"] is False
+    assert "ok@example.com" not in out["error"]
+    assert q.gesehen is None
+
+
+def test_zustellung_aendern_gelistete_adresse_und_leer(erlaubt):
+    from kitelefon.tools import handle_zustellung_aendern
+
+    q = _Merker()
+    assert handle_zustellung_aendern(
+        {"task_id": 5, "deliver_via": "email", "deliver_to": "OK@example.com"}, q
+    )["ok"]
+    assert q.gesehen == (5, "email", "ok@example.com")
+    assert handle_zustellung_aendern({"task_id": 5, "deliver_via": "email"}, q)["ok"]
+    assert q.gesehen == (5, "email", "")
+
+
+def test_beschreibungen_laden_nicht_mehr_zu_freien_adressen_ein():
+    from kitelefon.tools import (
+        DELEGATE_TASK_TOOL_SCHEMA,
+        ERGEBNIS_PER_MAIL_TOOL_SCHEMA,
+        ZUSTELLUNG_AENDERN_TOOL_SCHEMA,
+    )
+
+    texte = [
+        DELEGATE_TASK_TOOL_SCHEMA["description"],
+        ZUSTELLUNG_AENDERN_TOOL_SCHEMA["parameters"]["properties"]["deliver_to"]["description"],
+        ERGEBNIS_PER_MAIL_TOOL_SCHEMA["parameters"]["properties"]["an"]["description"],
+    ]
+    for t in texte:
+        assert "eine Mailadresse" not in t
+        assert "abgelehnt" in t
