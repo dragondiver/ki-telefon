@@ -9,7 +9,8 @@ import re
 
 from kitelefon.personen import (
     andere_empfaenger,
-    empfaenger_auswahl,
+    mail_namen_auswahl,
+    mail_ziel_pruefen,
     namen_liste,
     spotify_konten_satz,
 )
@@ -24,25 +25,24 @@ def test_namen_liste_normalisiert():
     assert namen_liste("") == []
 
 
-def test_empfaenger_wie_vorher():
-    # vorher: "'paula', 'otto' oder eine Adresse" / "... oder eine Mailadresse"
-    assert (
-        empfaenger_auswahl(["paula", "otto"], "eine Adresse") == "'paula', 'otto' oder eine Adresse"
-    )
-    assert empfaenger_auswahl(["paula", "otto"], "eine Mailadresse") == (
-        "'paula', 'otto' oder eine Mailadresse"
-    )
+def test_mail_namen_auswahl():
+    assert mail_namen_auswahl(["paula", "otto"]) == "'paula' oder 'otto'"
+    assert mail_namen_auswahl([]) == "der Kurzname einer bekannten Person"
 
 
-def test_empfaenger_ohne_namen_nur_adresse():
-    assert empfaenger_auswahl([], "eine Mailadresse") == "eine Mailadresse"
+def test_andere_empfaenger_nennt_nur_personen():
+    assert andere_empfaenger(["paula", "otto"]).startswith("an dich oder an Otto.")
+    assert andere_empfaenger(["paula"]).startswith("an dich.")
+    for namen in (["paula", "otto"], []):
+        assert "eine andere Adresse" not in andere_empfaenger(namen)
+        assert "nur an die bekannten Personen" in andere_empfaenger(namen)
 
 
-def test_andere_empfaenger_wie_vorher():
-    # vorher: "an dich, an Otto, oder eine andere\n  Adresse."
-    assert andere_empfaenger(["paula", "otto"]) == "an dich, an Otto, oder eine andere Adresse."
-    assert andere_empfaenger(["paula"]) == "an dich oder eine andere Adresse."
-    assert andere_empfaenger([]) == "an dich oder eine andere Adresse."
+def test_pruefung_lehnt_anzeigenamen_und_listen_ab():
+    liste = ["a@b.de"]
+    assert mail_ziel_pruefen("a@b.de", [], liste) == "a@b.de"
+    assert mail_ziel_pruefen("Name <a@b.de>", [], liste) is None
+    assert mail_ziel_pruefen("a@b.de,c@d.de", [], liste) is None
 
 
 def test_spotify_satz_wie_vorher():
@@ -94,8 +94,6 @@ def test_prompts_nutzen_die_bausteine():
     from kitelefon import roles
     from kitelefon.personen import EMPFAENGER, SPOTIFY_KONTEN
 
-    assert (
-        "an wen: " + empfaenger_auswahl(EMPFAENGER, "eine Adresse") + "." in roles.DELEGATION_SUFFIX
-    )
+    assert "an wen: " + mail_namen_auswahl(EMPFAENGER) + "." in roles.DELEGATION_SUFFIX
     assert "- " + spotify_konten_satz(SPOTIFY_KONTEN) + "\n" in roles.SPOTIFY_SUFFIX
     assert "frag nach: " + andere_empfaenger(EMPFAENGER) in roles._BOTE_AUFTRAG

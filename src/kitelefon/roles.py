@@ -61,7 +61,7 @@ from kitelefon.personen import (
     EMPFAENGER,
     SPOTIFY_KONTEN,
     andere_empfaenger,
-    empfaenger_auswahl,
+    mail_namen_auswahl,
     spotify_konten_satz,
 )
 
@@ -242,7 +242,8 @@ DELEGATION_SUFFIX = """## Aufgaben abgeben (delegate_task)
   kostete zwei weitere Anrufe.
 - Die Zustellung IST gebaut. Frag, wie der Anrufer das Ergebnis haben will:
   Rückruf aufs Telefon ('callback') oder E-Mail ('email'). Bei E-Mail auch,
-  an wen: __EMPFAENGER__. Sagt er es von selbst, frag
+  an wen: __EMPFAENGER__. Mails gehen nur an diese bekannten Personen;
+  wünscht er eine andere Adresse, sag ihm das. Sagt er es von selbst, frag
   nicht nochmal. Im Zweifel 'callback'.
 - DIESE FRAGE STELLST DU VOR DEM AUFRUF, und dann wartest du. Am 14.08.
   wurde 'callback' eingetragen, ohne zu fragen; auf den Einwand hin kam die
@@ -259,9 +260,7 @@ DELEGATION_SUFFIX = """## Aufgaben abgeben (delegate_task)
   Sag es NICHT einfach zu — am 14.08. versprach die Gärtnerin zwei Mails und
   beide Aufgaben riefen trotzdem an.
 """
-DELEGATION_SUFFIX = DELEGATION_SUFFIX.replace(
-    "__EMPFAENGER__", empfaenger_auswahl(EMPFAENGER, "eine Adresse")
-)
+DELEGATION_SUFFIX = DELEGATION_SUFFIX.replace("__EMPFAENGER__", mail_namen_auswahl(EMPFAENGER))
 
 SPOTIFY_SUFFIX = """## Musik (spotify_play / spotify_pause)
 - __SPOTIFY_KONTEN__

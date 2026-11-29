@@ -59,7 +59,7 @@ def mail_ziel_fehler(namen: list[str] | None = None) -> str:
     namen = EMPFAENGER if namen is None else namen
     wer = " oder ".join(f"'{n}'" for n in namen) if namen else "den bekannten Personen"
     return (
-        f"Mails gehen nur an {wer}. Diese Adresse ist nicht freigegeben, es wurde "
+        f"Mails gehen nur an {wer}. Dieses Ziel ist nicht freigegeben, es wurde "
         "nichts angelegt oder geändert. Sag dem Anrufer ehrlich, dass die Mail "
         "dorthin nicht geht, und biete eine der Personen an."
     )
@@ -71,13 +71,6 @@ def _und(namen: list[str]) -> str:
     return ", ".join(namen[:-1]) + " und " + namen[-1]
 
 
-def empfaenger_auswahl(namen: list[str], rest: str) -> str:
-    """ "'paula', 'otto' oder eine Adresse"; ohne Namen nur der Rest."""
-    if not namen:
-        return rest
-    return ", ".join(f"'{n}'" for n in namen) + " oder " + rest
-
-
 def mail_namen_auswahl(namen: list[str]) -> str:
     """ "'paula' oder 'otto'" für die Werkzeugbeschreibung; ohne Namen ein Platzhalter."""
     if not namen:
@@ -86,11 +79,10 @@ def mail_namen_auswahl(namen: list[str]) -> str:
 
 
 def andere_empfaenger(namen: list[str]) -> str:
-    """Für "Ist nicht klar, an wen, frag nach: an dich, an Otto, oder …"."""
+    """Für "Ist nicht klar, an wen, frag nach: …": nur die bekannten Personen."""
     andere = [n.capitalize() for n in namen[1:]]
-    if not andere:
-        return "an dich oder eine andere Adresse."
-    return "an dich, " + ", ".join(f"an {n}" for n in andere) + ", oder eine andere Adresse."
+    wer = "an dich" + "".join(f" oder an {n}" for n in andere)
+    return wer + ". Andere Adressen gibt es nicht: Mails gehen nur an die bekannten Personen."
 
 
 def spotify_konten_satz(konten: list[str]) -> str:
