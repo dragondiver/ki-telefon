@@ -38,7 +38,7 @@ als feste Abhängigkeit steht. Ohne Lesezugriff darauf schlägt `uv sync` fehl.
 
 | Hörer ab, dann sagen…                                  | Was passiert                                                       |
 | ------------------------------------------------------- | ------------------------------------------------------------------ |
-| „Spiel mir die Daylist."                                | Spotify-Daylist startet auf dem Evoke Play (per Connect).          |
+| „Spiel meine Playlist Sonntagsfrühstück."               | Eigene Playlist startet auf dem Evoke Play (per Connect). Welches Konto, klärt die Kaskade unten. |
 | „Spiel was von Queen."                                  | Künstler-Top-Tracks via Search-API.                                |
 | „Wer singt das gerade?"                                 | Liest Titel + Künstler des laufenden Stücks vor.                   |
 | „Brötchen auf die Einkaufsliste, sechs Stück."          | Landet sofort in Mise-en-Place.                                    |
