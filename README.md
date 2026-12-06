@@ -3,6 +3,8 @@
 Fotos, Schaltplan und Bauprotokoll stehen auf der
 [Projektseite](https://dragondiver.github.io/ki-telefon/projekt/) (Deutsch und Englisch).
 
+Beiträge zum Projekt im Blog: <https://fhuber.com/#p-ki-telefon> (Deutsch), <https://fhuber.com/en/#p-ki-telefon> (English).
+
 Ein altes analoges Tischtelefon wird zum sprechenden Haushalts-Assistenten.
 Hörer abheben, Rolle wählen, reden — die Stimme am anderen Ende erkennt, was
 du willst, und erledigt es: Musik abspielen, Einkaufsliste pflegen, Rezepte
