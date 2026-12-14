@@ -1,4 +1,4 @@
-"""Satzende-Erkennung (#58): Standard semantic_vad, Eagerness low; ungueltige
+"""Satzende-Erkennung (#58): Standard semantic_vad, Eagerness medium; ungueltige
 Werte duerfen das Telefon nicht beim Start stoppen."""
 
 import logging
@@ -18,7 +18,7 @@ def _settings(monkeypatch, **env):
 def test_vad_defaults(monkeypatch, ohne_kitelefon_env):
     s = _settings(monkeypatch)
     assert s.vad_type == "semantic_vad"
-    assert s.vad_eagerness == "low"
+    assert s.vad_eagerness == "medium"
 
 
 def test_vad_aus_der_umgebung(monkeypatch, ohne_kitelefon_env):
@@ -35,7 +35,7 @@ def test_eagerness_erlaubte_werte(monkeypatch, ohne_kitelefon_env, wert):
 def test_ungueltige_eagerness_faellt_auf_vorgabe_und_warnt(monkeypatch, ohne_kitelefon_env, caplog):
     with caplog.at_level(logging.WARNING, logger="kitelefon.config"):
         s = _settings(monkeypatch, KITELEFON_VAD_EAGERNESS="schnell")
-    assert s.vad_eagerness == "low"
+    assert s.vad_eagerness == "medium"
     assert "VAD_EAGERNESS" in caplog.text
 
 

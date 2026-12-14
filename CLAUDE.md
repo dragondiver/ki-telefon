@@ -142,7 +142,7 @@ Flag setzen, Audio-Aktion danach im normalen Programmfluss
   - `output_modalities: ["audio"]` (ersetzt `modalities`).
   - `audio.input.format = {type: "audio/pcm", rate: 24000}`.
   - `audio.input.turn_detection`: Standard `{type: "semantic_vad",
-    eagerness: "low", create_response: true, interrupt_response: true}`
+    eagerness: "medium", create_response: true, interrupt_response: true}`
     (#58); per `KITELEFON_VAD_TYPE=server_vad` zurueck zu `{type: "server_vad",
     threshold, prefix_padding_ms, silence_duration_ms}`. Sprachkurs bleibt
     immer bei server_vad (Pause je Level).
