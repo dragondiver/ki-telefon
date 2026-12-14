@@ -184,3 +184,34 @@ async def test_merke_dispatch_nutzt_das_haiku_urteil(tmp_path):
     assert r["ok"] is True
     assert r["zugeordnet_zu"] == "Urlaub Italien"
     assert haushalt.erinnere(None)["themen"] == [{"thema": "Urlaub Italien", "notizen": 2}]
+
+
+async def test_per_mail_schicken_ueber_den_call_manager(tmp_path, monkeypatch):
+    """#63: der Produktionsweg, den auch der Werkzeug-Dienst nimmt."""
+    monkeypatch.setattr("kitelefon.personen.EMPFAENGER", ["florian"])
+    monkeypatch.setattr("kitelefon.personen.ERLAUBTE_ADRESSEN", [])
+    gesehen = []
+
+    class Queue(TaskQueue):
+        def mail_aus_gespraech(self, betreff, text, an):
+            gesehen.append((betreff, text, an))
+            return 5
+
+    cm = CallManager(
+        hookswitch=FakeHookSwitch([], delay=0.0),
+        dialer=FakeDialer(digit=1),
+        audio=FakeAudio(),
+        open_session=lambda role, on_audio, th: None,
+        queue=Queue(tmp_path / "tasks.db"),
+    )
+
+    ok = await cm.werkzeug_ausfuehren(
+        "per_mail_schicken", {"an": "florian", "betreff": "B", "text": "T"}
+    )
+    fremd = await cm.werkzeug_ausfuehren(
+        "per_mail_schicken", {"an": "fremd@example.org", "betreff": "B", "text": "T"}
+    )
+
+    assert ok["ok"] is True and ok["task_id"] == 5
+    assert fremd["ok"] is False
+    assert gesehen == [("B", "T", "florian")]

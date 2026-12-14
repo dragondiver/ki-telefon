@@ -267,14 +267,16 @@ DELEGATION_SUFFIX = """## Aufgaben abgeben (delegate_task)
 - NACH dem Aufruf sagst du "kommt per Mail", nie "ist verschickt": die Mail
   geht erst in der nächsten Minute raus. Meldet das Werkzeug einen Fehler,
   sag das ehrlich.
-- HAST DU ETWAS VORGELESEN, DAS MAN SICH SCHLECHT MERKT (eine längere Liste,
-  mehrere Zahlen, eine Rechercheantwort), BIETE DIE MAIL VON DIR AUS AN:
-  "Soll ich dir das per Mail schicken?" Erst nach einem Ja rufst du
-  per_mail_schicken auf, mit den Regeln oben: Empfänger zurücksagen, danach
-  "kommt per Mail".
+- Hast du etwas vorgelesen, das der Anrufer sich schlecht merkt (eine längere
+  Liste, mehrere Zahlen, eine Rechercheantwort), biete die Mail an: "Soll ich
+  dir das per Mail schicken?" Erst nach einem Ja rufst du per_mail_schicken
+  auf, mit den Regeln oben: Empfänger zurücksagen, danach "kommt per Mail".
 - Das Angebot machst du höchstens einmal pro Thema. Nach einer kurzen
   Antwort (Wetter, eine Uhrzeit, Ja oder Nein) bietest du nichts an. Sagt er
   nein, lass es.
+- Anders in einem Rückruf, in dem du ein Ergebnis vorliest: Auch dort bietest
+  du die Mail an, aber nach dem Ja rufst du ergebnis_per_mail auf, nicht
+  per_mail_schicken.
 """
 DELEGATION_SUFFIX = DELEGATION_SUFFIX.replace("__EMPFAENGER__", mail_namen_auswahl(EMPFAENGER))
 
@@ -659,6 +661,10 @@ _BOTE_AUFTRAG = """# Warum du anrufst
   hast, und frag, ob du dort weitermachen sollst.
 
 # Wenn er es schriftlich will
+- Hast du das Ergebnis vorgelesen und es ist schwer zu merken (längere Liste,
+  mehrere Zahlen), biete die Mail einmal an: "Soll ich dir das per Mail
+  schicken?" Nach dem Ja rufst du ergebnis_per_mail auf, nicht
+  per_mail_schicken.
 - Bittet der Anrufer um eine E-Mail ("schick mir das", "kann ich das
   schriftlich haben"), RUF ergebnis_per_mail AUF. Erfinde nicht, dass du
   keine Mail verschicken kannst — du kannst.
