@@ -37,6 +37,15 @@ class TaskSink(Protocol):
         """
         return False
 
+    def mail_aus_gespraech(self, betreff: str, text: str, an: str) -> int | None:
+        """Einen Text aus dem laufenden Gespraech per Mail schicken lassen.
+
+        Gibt die Task-Id zurueck, oder None, wenn die Mail nicht in Auftrag
+        gegeben werden konnte. Wirft nie: der Aufruf kommt mitten aus dem
+        Gespraech.
+        """
+        return None
+
     def zustellung_aendern(self, task_id: int, weg: str, an: str) -> bool:
         """Bei einer bestehenden Aufgabe umstellen, wie das Ergebnis kommt.
 
@@ -154,6 +163,10 @@ class TaskQueue:
         log.warning("Lokaler Puffer: #%s laesst sich nicht per Mail nachreichen", task_id)
         return False
 
+    def mail_aus_gespraech(self, betreff: str, text: str, an: str) -> int | None:
+        log.warning("Lokaler Puffer: Mail '%s' laesst sich nicht in Auftrag geben", betreff)
+        return None
+
     def zustellung_aendern(self, task_id: int, weg: str, an: str) -> bool:
         log.warning("Lokaler Puffer: Zustellweg von #%s nicht aenderbar", task_id)
         return False
@@ -179,6 +192,40 @@ class RemoteTaskQueue:
         Nur fuer fertige Aufgaben — es gibt sonst nichts zu verschicken.
         """
         return self._zustellung(task_id, "email", an, nur_fertige=True)
+
+    def mail_aus_gespraech(self, betreff: str, text: str, an: str) -> int | None:
+        """Eine fertige Aufgabe anlegen, deren Ergebnis nur noch zugestellt wird.
+
+        Wir verschicken hier KEINE Mail. Die Zeile steht schon auf 'done',
+        mit dem Text als Ergebnis und delivered_at NULL: Der Worker des
+        Heim-Agenten holt nur 'queued' und fasst sie nie an, der Zusteller
+        findet sie innerhalb einer Minute und schickt die Mail. Betreff und
+        Text landen als description und result, so baut deliver._mail die
+        Mail. Kein Schema- und kein Heim-Agent-Eingriff noetig.
+        """
+        try:
+            with psycopg.connect(self._url, connect_timeout=2) as conn:
+                row = conn.execute(
+                    """
+                    INSERT INTO tasks (source, agent_type, description,
+                                       deliver_via, deliver_to, payload_json,
+                                       status, result, started_at, finished_at)
+                    VALUES (%s, 'other', %s, 'email', %s, %s, 'done', %s, now(), now())
+                    RETURNING id
+                    """,
+                    (
+                        self.SOURCE,
+                        betreff,
+                        an or None,
+                        json.dumps({"quelle": "per_mail_schicken"}),
+                        text,
+                    ),
+                ).fetchone()
+                conn.commit()
+                return row[0]
+        except Exception as e:  # noqa: BLE001 — mitten im Gespraech, nie werfen
+            log.warning("Mail '%s' nicht in Auftrag gegeben: %s", betreff, e)
+            return None
 
     def als_zugestellt_melden(self, task_id: int) -> bool:
         try:

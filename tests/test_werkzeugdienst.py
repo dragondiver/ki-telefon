@@ -63,6 +63,8 @@ async def test_liste_liefert_die_fernbedienbaren_werkzeuge(dienst):
     assert "add_shopping_item" in namen and "spotify_play" in namen and "delegate_task" in namen
     # Nur mit laufendem Rueckruf sinnvoll — bleibt drinnen.
     assert "ergebnis_per_mail" not in namen
+    # Mail aus dem Gespraech gibt es nur am Telefon (#59).
+    assert "per_mail_schicken" not in namen
     assert all(w in [s["name"] for s in ALL_TOOL_SCHEMAS] for w in namen)
     assert set(namen) == set(FERN_WERKZEUGE)
 
@@ -88,7 +90,8 @@ async def test_abweisungen(dienst):
     s4, _ = await _anfrage(port, "/werkzeuge/gibt_es_nicht", methode="POST", koerper=b"{}")
     s5, _ = await _anfrage(port, "/werkzeuge/add_shopping_item", methode="POST", koerper=b"kaputt")
     s6, _ = await _anfrage(port, "/irgendwas")
-    assert (s1, s2, s3, s4, s5, s6) == (401, 401, 404, 404, 400, 404)
+    s7, _ = await _anfrage(port, "/werkzeuge/per_mail_schicken", methode="POST", koerper=b"{}")
+    assert (s1, s2, s3, s4, s5, s6, s7) == (401, 401, 404, 404, 400, 404, 404)
     assert aufrufe == []
 
 

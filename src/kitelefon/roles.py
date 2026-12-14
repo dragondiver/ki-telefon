@@ -259,6 +259,14 @@ DELEGATION_SUFFIX = """## Aufgaben abgeben (delegate_task)
   delegate_task. Das geht in jedem Zustand, auch Sekunden nach dem Anlegen.
   Sag es NICHT einfach zu — am 14.08. versprach die Gärtnerin zwei Mails und
   beide Aufgaben riefen trotzdem an.
+- BITTET ER IM GESPRÄCH UM EINE MAIL ("schick mir das per Mail", "fass das
+  zusammen und mail es mir"), RUF per_mail_schicken AUF. Du schreibst
+  Betreff und Text selbst, nur aus dem, was im Gespräch gesagt wurde. Sag
+  VOR dem Aufruf zurück, an wen es geht ("an Florian, ja?"), und warte auf
+  das Ja. Ist nicht klar, an wen, frag: __EMPFAENGER__.
+- NACH dem Aufruf sagst du "kommt per Mail", nie "ist verschickt": die Mail
+  geht erst in der nächsten Minute raus. Meldet das Werkzeug einen Fehler,
+  sag das ehrlich.
 """
 DELEGATION_SUFFIX = DELEGATION_SUFFIX.replace("__EMPFAENGER__", mail_namen_auswahl(EMPFAENGER))
 

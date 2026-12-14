@@ -400,6 +400,40 @@ ERGEBNIS_PER_MAIL_TOOL_SCHEMA = {
     },
 }
 
+PER_MAIL_SCHICKEN_TOOL_SCHEMA: dict[str, Any] = {
+    "type": "function",
+    "name": "per_mail_schicken",
+    "description": (
+        "Schickt einen Text aus dem laufenden Gespraech per E-Mail, etwa eine "
+        "Zusammenfassung oder eine Liste. Du schreibst Betreff und Text selbst, "
+        "nur aus dem, was im Gespraech wirklich gesagt wurde. Nutze das, wenn "
+        "der Anrufer darum bittet ('schick mir das per Mail', 'kannst du mir "
+        "das zusammenfassen und mailen'). Sag vorher, an wen es geht, und warte "
+        "auf das Ja. Danach sagst du 'kommt per Mail', nie 'ist verschickt': die "
+        "Mail geht erst in der naechsten Minute raus. Fuer das Ergebnis eines "
+        "Rueckrufs nimm ergebnis_per_mail."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "an": {
+                "type": "string",
+                "description": (
+                    "Empfaenger: " + mail_namen_auswahl(EMPFAENGER) + ". "
+                    "Andere Adressen werden abgelehnt. "
+                    "Leer heisst: an den Standardempfaenger."
+                ),
+            },
+            "betreff": {"type": "string", "description": "Kurzer Betreff der Mail."},
+            "text": {
+                "type": "string",
+                "description": "Der Text der Mail, vollstaendig ausformuliert.",
+            },
+        },
+        "required": ["betreff", "text"],
+    },
+}
+
 # --- Freisprechen ueber Elektra (#38, Bauabschnitt 3) -----------------------
 # Beide ohne Parameter: das Modell entscheidet nur, DASS umgeschaltet wird.
 # Ob Freisprechen eingerichtet ist, weiss erst der CallManager (Settings) —
@@ -544,6 +578,7 @@ VERGISS_TOOL_SCHEMA: dict[str, Any] = {
 
 ALL_TOOL_SCHEMAS = [
     ERGEBNIS_PER_MAIL_TOOL_SCHEMA,
+    PER_MAIL_SCHICKEN_TOOL_SCHEMA,
     ZUSTELLUNG_AENDERN_TOOL_SCHEMA,
     GET_WEATHER_TOOL_SCHEMA,
     DELEGATE_TASK_TOOL_SCHEMA,
@@ -624,6 +659,39 @@ def _wohin(weg: str) -> str:
         "callback": "als Rueckruf aufs Telefon",
         "elektra": "zu Elektra",
     }.get(weg, f"per {weg}")
+
+
+def handle_per_mail_schicken(raw_args: dict[str, Any], queue: TaskSink) -> dict[str, Any]:
+    """Einen Text aus dem Gespraech per Mail in Auftrag geben.
+
+    Wir verschicken hier nichts: die Queue legt eine fertige Aufgabe an, den
+    Versand macht der Zusteller des Heim-Agenten. Wirft nie.
+    """
+    betreff = str(raw_args.get("betreff") or "").strip()
+    text = str(raw_args.get("text") or "").strip()
+    if not betreff or not text:
+        return {"ok": False, "error": "Betreff und Text duerfen nicht leer sein."}
+
+    an = str(raw_args.get("an") or "").strip()
+    if an:
+        geprueft = mail_ziel_pruefen(an)
+        if geprueft is None:
+            return {"ok": False, "error": mail_ziel_fehler()}
+        an = geprueft
+
+    task_id = queue.mail_aus_gespraech(betreff, text, an)
+    if task_id is None:
+        return {
+            "ok": False,
+            "error": "Konnte die Mail nicht in Auftrag geben. Sag das ehrlich, "
+            "statt sie zu versprechen.",
+        }
+    return {
+        "ok": True,
+        "task_id": task_id,
+        "ack": "Die Mail ist in Auftrag und geht in der naechsten Minute raus. "
+        "Sag 'kommt per Mail', nicht 'ist verschickt'.",
+    }
 
 
 def handle_zustellung_aendern(raw_args: dict[str, Any], queue: TaskSink) -> dict[str, Any]:
