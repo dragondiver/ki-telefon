@@ -332,7 +332,10 @@ READ_RECIPE_TOOL_SCHEMA: dict[str, Any] = {
         "dafür?', 'wie viel Parmesan?'), das ganze Rezept hören will ('lies "
         "mir das vor') oder mit dem Kochen anfangen will ('los, lass uns "
         "kochen'). Bei einer bloßen Suche reichen die Treffer. Vorlesen "
-        "Wort für Wort aus 'zutaten' und 'schritte', nichts dazuerfinden."
+        "Wort für Wort aus 'zutaten' und 'schritte', nichts dazuerfinden. "
+        "Bei Rezepten mit Reitern zählen die Schritte in jedem Reiter neu ab "
+        "1, so wie das Küchen-Display sie zeigt; nenne sie als "
+        "'<Reiter>, Schritt n'."
     ),
     "parameters": {
         "type": "object",
