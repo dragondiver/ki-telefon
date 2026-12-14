@@ -149,7 +149,8 @@ wird sie nicht versucht.
   `POST /api/agent/recipes` — Mise-en-Place ergänzt Nährwerte fire-and-forget.
 - **Kochbuch durchsuchen:** `search_recipes` (`GET /api/agent/recipes`, Suchtext
   und Filter `quick`, `proteinRich`, `fiberRich`), `similar_recipes`
-  (`/{id}/similar`) und `read_recipe` (`/{id}`, nur auf ausdrücklichen Wunsch).
+  (`/{id}/similar`) und `read_recipe` (`/{id}`, bei Fragen nach Zutaten, Mengen oder Schritten und
+  zum Kochbeginn, nicht schon bei der bloßen Suche).
   Der Code kürzt die Trefferliste auf drei. Elektra bekommt alle drei über den
   Werkzeug-Dienst.
 

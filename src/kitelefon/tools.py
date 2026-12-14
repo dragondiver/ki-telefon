@@ -327,9 +327,11 @@ READ_RECIPE_TOOL_SCHEMA: dict[str, Any] = {
     "name": "read_recipe",
     "description": (
         "Holt ein gespeichertes Rezept aus dem Kochbuch komplett mit Zutaten "
-        "und Schritten. NUR aufrufen, wenn der Anrufer das ganze Rezept "
-        "ausdrücklich hören will ('lies mir das vor', 'was brauche ich "
-        "dafür?'). Bei einer bloßen Suche reichen die Treffer. Vorlesen "
+        "und Schritten. Aufrufen, bevor du Zutaten, Mengen oder Schritte "
+        "eines Rezepts nennst: wenn jemand danach fragt ('was brauche ich "
+        "dafür?', 'wie viel Parmesan?'), das ganze Rezept hören will ('lies "
+        "mir das vor') oder mit dem Kochen anfangen will ('los, lass uns "
+        "kochen'). Bei einer bloßen Suche reichen die Treffer. Vorlesen "
         "Wort für Wort aus 'zutaten' und 'schritte', nichts dazuerfinden."
     ),
     "parameters": {
