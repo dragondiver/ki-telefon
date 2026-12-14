@@ -489,6 +489,7 @@ FAKE_ERGEBNISSE: dict[str, Callable[[dict], dict]] = {
     },
     "zustellung_aendern": lambda a: {"ok": True},
     "ergebnis_per_mail": lambda a: {"ok": True},
+    "per_mail_schicken": lambda a: {"ok": True, "task_id": 4712},
     "freisprechen": lambda a: {"ok": True},
     "hoerer_zurueck": lambda a: {"ok": True},
 }

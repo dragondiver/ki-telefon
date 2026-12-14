@@ -165,7 +165,11 @@ Vertrag dazwischen. Details:
 Mails gehen nur an die Namen aus `KITELEFON_PERSONEN` und an Adressen aus
 `NOTIFY_ERLAUBTE_ADRESSEN` (kommagetrennt, Groß-/Kleinschreibung egal, leer heißt
 keine freie Adresse; derselbe Name wie im heim-agent). Gilt für `deliver_to` bei
-`delegate_task` und `zustellung_aendern` sowie für `an` bei `ergebnis_per_mail`.
+`delegate_task` und `zustellung_aendern` sowie für `an` bei `ergebnis_per_mail` und `per_mail_schicken`.
+`per_mail_schicken` mailt einen Text aus dem laufenden Gespräch (Betreff und Text
+schreibt die Figur selbst): Die Queue legt eine fertige Aufgabe an, den Versand
+macht der Zusteller des Heim-Agenten. Der lokale SQLite-Puffer kann das nicht und
+sagt ehrlich nein.
 Jedes andere Ziel lehnt das Werkzeug mit einer Fehlermeldung ab, ohne etwas
 anzulegen oder zu ändern; die erlaubten Adressen stehen nicht in der Meldung. Ein
 leeres Ziel bedeutet weiter den Standardempfänger. Die Aufrufe im Code, die das

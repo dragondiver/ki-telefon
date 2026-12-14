@@ -231,6 +231,8 @@ async def test_mailwunsch_ohne_rueckruf_sagt_ehrlich_nein(tmp_path):
     antwort = await cm._tool_handler("ergebnis_per_mail", {})
     assert antwort["ok"] is False
     assert q.nachgereicht == []
+    # Das Modell soll das Werkzeug wechseln, nicht nur absagen (14.12., 11:57).
+    assert "per_mail_schicken" in antwort["error"]
 
 
 async def test_gescheiterte_nachreichung_wird_nicht_versprochen(tmp_path):

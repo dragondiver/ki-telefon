@@ -51,6 +51,7 @@ from kitelefon.tasks import TaskSink
 from kitelefon.tools import (
     handle_add_shopping_item,
     handle_delegate_task,
+    handle_per_mail_schicken,
     handle_zustellung_aendern,
 )
 
@@ -1456,6 +1457,8 @@ class CallManager:
             return await self._handle_hoerer_zurueck()
         if name == "delegate_task":
             return handle_delegate_task(args, self._queue)
+        if name == "per_mail_schicken":
+            return handle_per_mail_schicken(args, self._queue)
         if name == "zustellung_aendern":
             return handle_zustellung_aendern(args, self._queue)
         if name == "add_shopping_item":
@@ -1516,7 +1519,9 @@ class CallManager:
             return {
                 "ok": False,
                 "error": "Das geht nur waehrend eines Rueckrufs — hier gibt "
-                "es gerade kein Ergebnis zum Verschicken.",
+                "es gerade kein Ergebnis zum Verschicken. Wenn der Anrufer "
+                "einen Text aus diesem Gespraech per Mail will (Zusammenfassung, "
+                "Liste), ruf stattdessen per_mail_schicken auf.",
             }
         an = str(args.get("an") or "").strip()
         if an:
