@@ -136,6 +136,7 @@ async def test_vad_werte_gehen_einstellbar_in_die_session():
         vad_threshold=0.45,
         vad_prefix_padding_ms=700,
         vad_silence_ms=600,
+        vad_type="server_vad",
     )
     task = asyncio.create_task(session.run())
     await asyncio.sleep(0.01)
@@ -152,21 +153,60 @@ async def test_vad_werte_gehen_einstellbar_in_die_session():
     await task
 
 
-@pytest.mark.asyncio
-async def test_vorgabe_ist_nicht_mehr_die_alte_hohe_schwelle():
+async def _turn_detection(**kwargs):
     transport = FakeTransport()
-    session = _session(transport, [])
+    session = RealtimeSession(
+        transport=transport,
+        role=ROLES[0],
+        on_audio=lambda b: None,
+        tool_handler=lambda n, a: {},
+        **kwargs,
+    )
     task = asyncio.create_task(session.run())
     await asyncio.sleep(0.01)
     transport.inject({"type": "session.created"})
     await asyncio.sleep(0.03)
-
     update = next(m for m in transport.sent if m["type"] == "session.update")
-    vad = update["session"]["audio"]["input"]["turn_detection"]
-    assert vad["threshold"] < 0.85
-
     await transport.close()
     await task
+    return update["session"]["audio"]["input"]["turn_detection"]
+
+
+@pytest.mark.asyncio
+async def test_vorgabe_ist_semantic_vad_mit_eagerness_low():
+    """#58: eine Pause von 0,8 s mitten im Satz beendete den Zug."""
+    vad = await _turn_detection()
+    assert vad == {
+        "type": "semantic_vad",
+        "eagerness": "low",
+        "create_response": True,
+        "interrupt_response": True,
+    }
+
+
+@pytest.mark.asyncio
+async def test_semantic_vad_sendet_keine_server_vad_werte():
+    vad = await _turn_detection(vad_type="semantic_vad", vad_eagerness="high")
+    assert vad["eagerness"] == "high"
+    for feld in ("threshold", "prefix_padding_ms", "silence_duration_ms"):
+        assert feld not in vad
+
+
+@pytest.mark.asyncio
+async def test_server_vad_payload_wie_bisher():
+    vad = await _turn_detection(vad_type="server_vad")
+    assert vad == {
+        "type": "server_vad",
+        "threshold": 0.6,
+        "prefix_padding_ms": 500,
+        "silence_duration_ms": 500,
+    }
+
+
+@pytest.mark.asyncio
+async def test_server_vad_schwelle_ist_nicht_mehr_die_alte_hohe():
+    vad = await _turn_detection(vad_type="server_vad")
+    assert vad["threshold"] < 0.85
 
 
 @pytest.mark.asyncio
