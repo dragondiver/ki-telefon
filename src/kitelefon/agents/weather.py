@@ -28,9 +28,13 @@ FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 
 # Am Telefon darf nichts hängen: lieber ein ehrliches "hab ich nicht
 # hinbekommen" als eine Pause, in der die KI verstummt.
-# 2.0 war auf dem Pi zu knapp: der TLS-Handshake auf ARM braucht kalt
-# gern >2 s, und am 17.08. scheiterten damit 3 von 4 Abfragen ("Wetterdienst
-# gerade nicht erreichbar"), waehrend curl daneben mit 2,1 s durchkam.
+# Die Timeouts vom 17.08. und 14.12. ("Wetterdienst gerade nicht erreichbar",
+# ConnectTimeout) kamen vermutlich nicht vom TLS-Handshake (gemessen
+# 0,07-0,1 s, TCP-Aufbau 0,013 s), sondern von der Namensaufloesung:
+# Tailscale-MagicDNS fragte auch einen IPv6-DNS-Server, den der Pi nicht
+# erreicht; etwa jede vierte neue Aufloesung hing 2-4 s. Behoben am Geraet
+# mit ipv6.ignore-auto-dns, siehe docs/pi-inbetriebnahme.md, Abschnitt 12.
+# Ob es am 17.08. dieselbe Ursache war, ist nicht belegt.
 # 3.0 ist die Obergrenze, die der Test bewusst erzwingt — mitten im
 # Gespraech darf ein Werkzeug nicht laenger stocken.
 WEATHER_TIMEOUT_S = 3.0

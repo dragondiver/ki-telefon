@@ -425,6 +425,48 @@ OS-Flash gehören sie zur Checkliste — Symptome „zu leise" oder
   KI-Ausgabe, obwohl der Anrufer still war (Übersprechen im Hörer?).
   Kandidat: `turn_detection.threshold` in `realtime.py` von 0.5 anheben.
 
+## 12. DNS-Hänger über Tailscale (14.12.2026)
+
+Symptom: Das Wetter-Werkzeug sagt „Wetterdienst gerade nicht erreichbar“.
+Im Log steht `ConnectTimeout` nach 3 s. Andere Werkzeuge, die Namen
+auflösen, sind genauso betroffen. Das Wetter fällt nur zuerst auf, weil
+sein Timeout kurz ist.
+
+Ursache: Es lag nicht am TLS. Der Handshake zu Open-Meteo dauert
+0,07 bis 0,1 s, der TCP-Aufbau etwa 0,013 s. Die Zeit ging in der
+Namensauflösung verloren. Tailscale-MagicDNS (100.100.100.100) gibt
+Anfragen auch an einen IPv6-DNS-Server weiter. Den verteilt der Router
+per Router Advertisement, und der Pi erreicht ihn nicht. Etwa jede vierte
+neue Auflösung hing deshalb 2 bis 4 s.
+
+Messen:
+
+- `getent ahosts <name>` mehrmals hintereinander aufrufen, jedes Mal mit
+  einem neuen Namen. Ein Name aus dem Cache ist immer schnell und sagt
+  nichts.
+- `nmcli -g IP6.DNS dev show wlan0` zeigt den per Router Advertisement
+  verteilten IPv6-DNS-Server.
+
+Fix:
+
+```bash
+sudo nmcli con mod <WLAN-Verbindung> ipv6.ignore-auto-dns yes
+sudo nmcli con up <WLAN-Verbindung>
+sudo systemctl restart tailscaled
+```
+
+`nmcli dev reapply` reichte nicht. Der gelernte Server blieb danach
+eingetragen. Erst `con up` entfernt ihn.
+
+Ergebnis: 32 von 32 Auflösungen dauerten unter 70 ms. 10 von 10
+Wetter-Aufrufen brauchten 0,2 bis 0,5 s.
+
+Rückweg: `sudo nmcli con mod <WLAN-Verbindung> ipv6.ignore-auto-dns no`,
+danach wieder `con up`.
+
+Die Einstellung steht nur auf dem Gerät. Nach einer Neuinstallation des
+Pi muss dieser Schritt noch einmal laufen.
+
 ## Lessons Learned (Kondensat)
 
 1. **Erst messen, dann tauschen.** Wir hätten fast die Kohlekapsel
