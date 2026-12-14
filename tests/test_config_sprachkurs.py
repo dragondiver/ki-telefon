@@ -10,6 +10,13 @@ def test_sprachkurs_defaults(monkeypatch, ohne_kitelefon_env):
     assert str(s.sprachkurs_spool_dir).endswith("sprachkurs_spool")
 
 
+def test_figuren_modell_gross_camille_mini(monkeypatch, ohne_kitelefon_env):
+    monkeypatch.setenv("OPENAI_API_KEY", "x")
+    s = Settings(_env_file=None)
+    assert s.openai_model == "gpt-realtime-2.1"
+    assert s.sprachkurs_model == "gpt-realtime-2.1-mini"
+
+
 def test_sprachkurs_paket_ist_importierbar():
     import sprachkurs.prompt  # noqa: F401
     from sprachkurs.regeln import vad_fuer_level

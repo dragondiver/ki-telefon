@@ -69,7 +69,7 @@ class _FakeSettings:
     vad_silence_ms = 800
     vad_type = "semantic_vad"
     vad_eagerness = "medium"
-    openai_model = "gpt-realtime-2.1-mini"
+    openai_model = "gpt-realtime-2.1"
     sprachkurs_model = "gpt-realtime-2.1-mini"
     rundfunk_verleih_url = ""  # Freisprechen (#38) nicht eingerichtet
     wohnort = ""  # kein Wohnort (#141)

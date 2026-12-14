@@ -73,7 +73,7 @@ from kitelefon.roles import Role, full_instructions, rolle_nach_name
 from kitelefon.tools import ALL_TOOL_SCHEMAS
 
 ROLLE = "Künstliche Intelligenz"
-STANDARD_MODELL = "gpt-realtime-2.1-mini"  # wie Settings.openai_model
+STANDARD_MODELL = "gpt-realtime-2.1"  # wie Settings.openai_model
 LAUF_TIMEOUT_S = 90.0
 RATENLIMIT_VERSUCHE = 4  # Der Prompt ist gross (~11k Tokens je Antwort), TPM-Limit 200k
 RATENLIMIT_PAUSE_S = 10.0

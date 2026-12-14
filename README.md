@@ -20,7 +20,7 @@ als feste Abhängigkeit steht. Ohne Lesezugriff darauf schlägt `uv sync` fehl.
 ```
 ┌──────────────┐    PCM16 24kHz    ┌─────────────────────────┐
 │  Wählscheibe │ ─────────────────▶│  OpenAI Realtime API    │
-│   + Hörer    │ ◀──────────────── │ (gpt-realtime-2.1-mini) │
+│   + Hörer    │ ◀──────────────── │ (gpt-realtime-2.1)      │
 └──────────────┘                   └─────────┬───────────────┘
                                              │ Function-Calling
                        ┌─────────────────────┼─────────────────────┐
@@ -669,8 +669,8 @@ aus dem Herunterfahr-Signal); eine gesprochene Fehleransage ist noch offen
 ### Modell wechseln
 
 Das Realtime-Modell nur für Camille ist über **`KITELEFON_SPRACHKURS_MODEL`**
-getrennt einstellbar (Default: `gpt-realtime-2.1-mini`, wie für alle Rollen).
-Alle anderen Rollen nutzen `KITELEFON_OPENAI_MODEL`.
+getrennt einstellbar (Default: `gpt-realtime-2.1-mini`). Alle anderen Rollen
+nutzen `KITELEFON_OPENAI_MODEL` (Default: `gpt-realtime-2.1`).
 
 ### Deploy auf den Pi
 
