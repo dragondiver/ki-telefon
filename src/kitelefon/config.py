@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     tasks_database_url: str | None = None
     log_level: str = "INFO"
     openai_api_key: str = Field(..., validation_alias="OPENAI_API_KEY")
-    openai_model: str = "gpt-realtime-2.1-mini"
+    openai_model: str = "gpt-realtime-2.1"
     half_duplex: bool = (
         True  # suppress mic while speaker plays; set False on Pi (handset provides isolation)
     )
@@ -94,7 +94,8 @@ class Settings(BaseSettings):
 
     # --- Franzoesischkurs (Rolle 3, Spec ../sprachkurs) ---
     # Modell nur fuer Camille, getrennt von openai_model einstellbar.
-    # Default wie fuer alle Rollen gpt-realtime-2.1-mini (#131).
+    # Camille bleibt bei gpt-realtime-2.1-mini (#131); die Figuren laufen
+    # seit #58 auf gpt-realtime-2.1 (openai_model).
     sprachkurs_model: str = "gpt-realtime-2.1-mini"
     # Name der Lernenden, wie er in der sprachkurs-Datenbank steht; zugleich
     # Empfaenger der Auswertungsmail. Steht nur in der .env (#149). Leer =

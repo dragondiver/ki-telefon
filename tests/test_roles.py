@@ -47,7 +47,8 @@ def test_jede_rolle_hat_ein_sprechtempo():
 
 def test_keine_rolle_haengt_an_einem_eigenen_modell():
     """Seit 2026-08-03 laeuft alles auf einem gemeinsamen Modell (damals
-    gpt-realtime-2.1, seit #131 gpt-realtime-2.1-mini). Ein vergessener
+    gpt-realtime-2.1, ab #131 gpt-realtime-2.1-mini, seit #58 wieder
+    gpt-realtime-2.1 fuer die Figuren). Ein vergessener
     Pin wuerde eine einzelne Rolle still auf einem aelteren Modell lassen —
     genau das war vorher bei Marty und der KI-Rolle der Fall."""
     gepinnt = {r["name"]: r["model"] for r in ROLES if "model" in r}

@@ -12,7 +12,7 @@ Gerät: kitelefon, `~/telefon-ai/.env` (geprüft 01.11.2026). `KITELEFON_SPRACHK
 
 | Stelle | Zweck | Anbieter | Code | Gerät | Denken |
 |---|---|---|---|---|---|
-| `config.py` `openai_model` (`KITELEFON_OPENAI_MODEL`), `realtime.py` | Live-Gespräch am Telefon, alle Personas | OpenAI Realtime | `gpt-realtime-2.1-mini` | `gpt-realtime-2.1-mini` | – |
+| `config.py` `openai_model` (`KITELEFON_OPENAI_MODEL`), `realtime.py` | Live-Gespräch am Telefon, alle Figuren außer Camille | OpenAI Realtime | `gpt-realtime-2.1` | seit 14.12.2026 `gpt-realtime-2.1` per systemd-Drop-in; `.env` noch `gpt-realtime-2.1-mini`, Umstellung in 1Password offen | – |
 | `config.py` `sprachkurs_model` (`KITELEFON_SPRACHKURS_MODEL`) | Camille, Französisch-Sprachkurs am Telefon | OpenAI Realtime | `gpt-realtime-2.1-mini` | Default | – |
 | `realtime.py` `TRANSKRIPTIONS_MODELL` | Mitschrift der Gespräche für Protokoll und Auswertung | OpenAI | `gpt-transcribe` | wie Code | – |
 | `agents/websuche.py` | Schnelle Websuche mitten im Gespräch (Telefon und Elektra), Antwort in Sekunden | Anthropic | `claude-haiku-5-5` | wie Code | aus |
@@ -20,4 +20,4 @@ Gerät: kitelefon, `~/telefon-ai/.env` (geprüft 01.11.2026). `KITELEFON_SPRACHK
 | `agents/recipes.py` | Rezeptvorschlag im Gespräch, strukturiert, geht an mise-en-place | Anthropic | `claude-opus-5-5` | wie Code | adaptiv (immer an), effort `low` |
 | `agents/erinnerung.py` | Nach dem Auflegen: was man sich vom Anrufer merkt | Anthropic | `claude-opus-5-5` | wie Code | adaptiv (immer an), effort `low` |
 | `scripts/ansagen_erzeugen.py` | Einmal-Job: Störungsansagen als Audio erzeugen (kein Laufzeitcode) | OpenAI TTS | `gpt-4o-mini-tts` | Abschaltung 06.01.2027; vor einem erneuten Lauf auf ein anderes Modell umstellen | – |
-| `scripts/werkzeugaufruf_probe.py` | Handmessung Werkzeugaufrufe (kein Laufzeitcode) | OpenAI Realtime | `gpt-realtime-2.1-mini` | – | – |
+| `scripts/werkzeugaufruf_probe.py` | Handmessung Werkzeugaufrufe (kein Laufzeitcode) | OpenAI Realtime | `gpt-realtime-2.1` | – | – |

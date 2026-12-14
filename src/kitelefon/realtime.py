@@ -78,7 +78,7 @@ class RealtimeSession:
         role: Role,
         on_audio: AudioCallback,
         tool_handler: ToolHandler,
-        model: str = "gpt-realtime-2.1-mini",
+        model: str = "gpt-realtime-2.1",
         gedaechtnis: str = "",
         vad_threshold: float = 0.6,
         vad_prefix_padding_ms: int = 500,

@@ -131,10 +131,11 @@ Flag setzen, Audio-Aktion danach im normalen Programmfluss
 
 - Endpoint: `wss://api.openai.com/v1/realtime?model={model}`.
 - Auth: `Authorization: Bearer …` Header. Kein `OpenAI-Beta`-Header mehr (GA).
-- Default-Modell: `gpt-realtime-2.1-mini` für alle Rollen (seit #131,
-  vorher `gpt-realtime-2.1`). Camille (Sprachkurs) hat ein eigenes, separat
-  einstellbares Setting (`sprachkurs_model` / `KITELEFON_SPRACHKURS_MODEL`),
-  dessen Default ebenfalls `gpt-realtime-2.1-mini` ist. Der Mechanismus für
+- Default-Modell: `gpt-realtime-2.1` für die Figuren (seit #58, 14.12.2026;
+  zwischen #131 und #58 galt `gpt-realtime-2.1-mini` für alle Rollen).
+  Camille (Sprachkurs) hat ein eigenes, separat einstellbares Setting
+  (`sprachkurs_model` / `KITELEFON_SPRACHKURS_MODEL`), dessen Default
+  weiterhin `gpt-realtime-2.1-mini` ist. Der Mechanismus für
   ein rollenspezifisches Modell (Feld `model` in `roles.py`) bleibt, wird
   aber seit 2026-08-03 von keiner Rolle genutzt.
 - `session.update`-Payload (GA-Shape):
