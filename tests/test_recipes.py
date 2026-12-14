@@ -592,3 +592,125 @@ async def test_recipe_id_wird_url_kodiert(handler):
     url = seen[0].url
     assert url.raw_path.startswith(b"/api/agent/recipes/a%3Fb%23c")
     assert not url.query
+
+
+def _rezept_mit(**felder):
+    return {
+        "id": "abc",
+        "title": "T",
+        "servings": 2,
+        "prepTime": 1,
+        "cookTime": 1,
+        "ingredients": [],
+        **felder,
+    }
+
+
+async def _lesen(body):
+    transport, _ = _antwort(200, body)
+    return await recipes.handle_read_recipe({"recipe_id": "abc"}, transport=transport)
+
+
+@pytest.mark.asyncio
+async def test_rezept_ohne_components_bleibt_wie_es_war():
+    e = await _lesen(_rezept_mit(instructions=["A", "B"]))
+    assert e["schritte"] == ["A", "B"] and "reiter" not in e
+    e = await _lesen(_rezept_mit(instructions=["A"], components=None))
+    assert e["schritte"] == ["A"]
+
+
+@pytest.mark.asyncio
+async def test_zwei_komponenten_mit_schritten_geben_reiter_ohne_schritte():
+    e = await _lesen(
+        _rezept_mit(
+            instructions=["flach"],
+            components=[
+                {"name": "Hähnchen", "ingredients": [], "instructions": ["a", "b"]},
+                {"name": "Dressing", "ingredients": [], "instructions": ["c"]},
+            ],
+        )
+    )
+    assert e["reiter"] == [
+        {"name": "Hähnchen", "schritte": ["a", "b"]},
+        {"name": "Dressing", "schritte": ["c"]},
+    ]
+    assert "schritte" not in e
+    assert e["titel"] == "T" and e["portionen"] == 2 and e["minuten"] == 2 and e["zutaten"] == []
+
+
+@pytest.mark.asyncio
+async def test_eine_komponente_mit_schritten_und_leere_instructions_rueckfall():
+    e = await _lesen(
+        _rezept_mit(
+            instructions=[],
+            components=[
+                {"name": "Soße", "ingredients": [], "instructions": ["x", "y"]},
+                {"name": "Beilage", "ingredients": [], "instructions": []},
+            ],
+        )
+    )
+    assert e["schritte"] == ["x", "y"] and "reiter" not in e
+    # Mit gefüllten instructions gelten die, nicht die Komponente.
+    e = await _lesen(
+        _rezept_mit(
+            instructions=["flach"],
+            components=[{"name": "Soße", "ingredients": [], "instructions": ["x"]}],
+        )
+    )
+    assert e["schritte"] == ["flach"]
+
+
+@pytest.mark.asyncio
+async def test_schritte_werden_getrimmt_und_leere_entfallen():
+    e = await _lesen(
+        _rezept_mit(
+            instructions=["  a ", "", "   "],
+            components=[
+                {"name": "A", "ingredients": [], "instructions": [" ", ""]},
+                {"name": "B", "ingredients": [], "instructions": ["  b  ", " "]},
+            ],
+        )
+    )
+    # Nur B hat Schritte: kein Reiter, flache Schritte getrimmt.
+    assert e["schritte"] == ["a"] and "reiter" not in e
+    e = await _lesen(
+        _rezept_mit(
+            instructions=[],
+            components=[
+                {"name": "A", "ingredients": [], "instructions": [" p "]},
+                {"name": "B", "ingredients": [], "instructions": ["  q  ", " "]},
+            ],
+        )
+    )
+    assert e["reiter"] == [{"name": "A", "schritte": ["p"]}, {"name": "B", "schritte": ["q"]}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "components",
+    [
+        "kaputt",
+        {"name": "x"},
+        [
+            None,
+            5,
+            "x",
+            {"instructions": ["ohne Namen"]},
+            {"name": "L", "instructions": "text"},
+            {"name": "M"},
+            {"name": "N", "instructions": None},
+        ],
+    ],
+)
+async def test_kaputte_components_stuerzen_nicht_ab(components):
+    e = await _lesen(_rezept_mit(instructions=["A"], components=components))
+    assert e["ok"] is True and e["schritte"] == ["A"] and "reiter" not in e
+
+
+def test_read_recipe_beschreibung_nennt_reiter_zaehlung():
+    beschreibung = next(s for s in ALL_TOOL_SCHEMAS if s["name"] == "read_recipe")["description"]
+    assert (
+        "Reitern" in beschreibung
+        and "ab 1" in beschreibung
+        and "<Reiter>, Schritt n" in beschreibung
+    )

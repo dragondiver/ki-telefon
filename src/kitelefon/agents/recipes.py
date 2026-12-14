@@ -492,6 +492,38 @@ def _menge_text(amount, unit, name: str) -> str:
     return " ".join(str(t) for t in (zahl, einheit, name) if t not in (None, ""))
 
 
+def _schritte_sauber(roh) -> list[str]:
+    """Schritte als Texte, getrimmt, leere weg; alles Unlesbare ergibt eine leere Liste."""
+    if not isinstance(roh, list):
+        return []
+    texte = (t.strip() if isinstance(t, str) else str(t).strip() for t in roh if t is not None)
+    return [t for t in texte if t]
+
+
+def _reiter_und_schritte(daten: dict) -> tuple[list[dict], list[str]]:
+    """Reiter-Regel wie buildCookView in mise-en-place (src/lib/cook-view.ts).
+
+    Reiter gibt es nur, wenn mindestens zwei Komponenten Schritte haben. Sonst
+    gelten die `instructions`, und wenn die leer sind, die Schritte der einzigen
+    Komponente mit Schritten. Kaputte Einträge zählen als Komponente ohne Schritte.
+    """
+    komponenten = daten.get("components")
+    mit_schritten = []
+    for k in komponenten if isinstance(komponenten, list) else []:
+        if not isinstance(k, dict):
+            continue
+        schritte = _schritte_sauber(k.get("instructions"))
+        name = k.get("name")
+        if schritte and isinstance(name, str) and name.strip():
+            mit_schritten.append({"name": name.strip(), "schritte": schritte})
+    if len(mit_schritten) > 1:
+        return mit_schritten, []
+    flach = _schritte_sauber(daten.get("instructions"))
+    if not flach and mit_schritten:
+        flach = mit_schritten[0]["schritte"]
+    return [], flach
+
+
 async def handle_read_recipe(args: dict, transport=None) -> dict:
     recipe_id = str(args.get("recipe_id") or "").strip()
     if not recipe_id or "/" in recipe_id or ".." in recipe_id:
@@ -513,7 +545,8 @@ async def handle_read_recipe(args: dict, transport=None) -> dict:
             continue
         zutaten.append(_menge_text(z.get("amount"), z.get("unit"), name))
     minuten = [daten.get("prepTime"), daten.get("cookTime")]
-    return {
+    reiter, schritte = _reiter_und_schritte(daten)
+    antwort = {
         "ok": True,
         "titel": daten.get("title"),
         "portionen": daten.get("servings"),
@@ -521,5 +554,9 @@ async def handle_read_recipe(args: dict, transport=None) -> dict:
         if all(isinstance(m, int) for m in minuten)
         else None,
         "zutaten": zutaten,
-        "schritte": [str(t) for t in (daten.get("instructions") or [])],
     }
+    if reiter:
+        antwort["reiter"] = reiter
+    else:
+        antwort["schritte"] = schritte
+    return antwort
