@@ -15,9 +15,9 @@ OpenAI unter denselben Namen an und reicht Aufrufe durch.
 
 Bewusst ohne Web-Framework, wie `rueckruf.py`: zwei Routen, stdlib reicht.
 Nicht fernbedienbar ist `ergebnis_per_mail` — es braucht einen laufenden
-Rückruf am Telefon; ebenso `per_mail_schicken` (nur am Telefon, so entschieden
-für #59) und `freisprechen`/`hoerer_zurueck` (#38), die den
-Audioweg eines laufenden Gesprächs umlegen. Der Sprachkurs (Camille) ebenfalls nicht: seine Werkzeuge
+Rückruf am Telefon; ebenso `freisprechen`/`hoerer_zurueck` (#38), die den
+Audioweg eines laufenden Gesprächs umlegen. `per_mail_schicken` (#59) ist
+seit #63 dabei: Elektra darf einen Text aus dem Gespräch per Mail schicken. Der Sprachkurs (Camille) ebenfalls nicht: seine Werkzeuge
 hängen am Gesprächszustand (`sprachkurs_call.py`), das ist ein eigener Schritt.
 """
 
@@ -34,7 +34,7 @@ log = logging.getLogger(__name__)
 MAX_BODY = 64 * 1024
 # freisprechen/hoerer_zurueck (#38) haengen am Audioweg eines laufenden
 # Gespraechs — von Elektra aus ergibt das keinen Sinn.
-NUR_AM_TELEFON = {"ergebnis_per_mail", "per_mail_schicken", "freisprechen", "hoerer_zurueck"}
+NUR_AM_TELEFON = {"ergebnis_per_mail", "freisprechen", "hoerer_zurueck"}
 FERN_WERKZEUGE = [s["name"] for s in ALL_TOOL_SCHEMAS if s["name"] not in NUR_AM_TELEFON]
 
 Ausfuehren = Callable[[str, dict], Awaitable[dict]]

@@ -395,6 +395,30 @@ def test_delegation_fragt_nach_dem_zustellweg():
     assert "Bei E-Mail auch,\n  an wen: " in DELEGATION_SUFFIX
 
 
+def test_delegation_bietet_die_mail_von_sich_aus_an():
+    """#63: nach Schwer-Merkbarem fragt die Figur selbst, einmal pro Thema."""
+    from kitelefon.roles import DELEGATION_SUFFIX
+
+    text = " ".join(DELEGATION_SUFFIX.split())
+    assert "Soll ich dir das per Mail schicken?" in text
+    assert "höchstens einmal pro Thema" in text
+    assert "Erst nach einem Ja rufst du per_mail_schicken auf" in text
+    # Die bestehende Frage bei delegate_task bleibt.
+    assert "'callback'" in text and "'email'" in text
+
+
+def test_rueckruf_bietet_die_mail_mit_ergebnis_per_mail_an():
+    """#63: im Rueckruf gilt derselbe Vorschlag, aber mit ergebnis_per_mail."""
+    from kitelefon.roles import DELEGATION_SUFFIX, bote_rolle
+
+    auftrag = " ".join(bote_rolle("Zugverbindung", "Ab 7:12, an 9:40.")["auftrag"].split())
+    assert "Soll ich dir das per Mail schicken?" in auftrag
+    assert "rufst du ergebnis_per_mail auf, nicht per_mail_schicken" in auftrag
+    # Der allgemeine Suffix nennt die Ausnahme ebenfalls.
+    suffix = " ".join(DELEGATION_SUFFIX.split())
+    assert "rufst du ergebnis_per_mail auf, nicht per_mail_schicken" in suffix
+
+
 def test_sagen_ist_nicht_tun_gilt_fuer_alle_rollen():
     """Die Regel stand ein Jahr lang nur bei den Rezepten.
 

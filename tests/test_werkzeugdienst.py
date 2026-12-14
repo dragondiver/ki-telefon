@@ -36,6 +36,15 @@ class FakeQueue:
         return 7
 
 
+class FakeMailQueue:
+    def __init__(self):
+        self.gesehen = []
+
+    def mail_aus_gespraech(self, betreff, text, an):
+        self.gesehen.append((betreff, text, an))
+        return 7
+
+
 @pytest.fixture
 async def dienst():
     aufrufe = []
@@ -63,8 +72,8 @@ async def test_liste_liefert_die_fernbedienbaren_werkzeuge(dienst):
     assert "add_shopping_item" in namen and "spotify_play" in namen and "delegate_task" in namen
     # Nur mit laufendem Rueckruf sinnvoll — bleibt drinnen.
     assert "ergebnis_per_mail" not in namen
-    # Mail aus dem Gespraech gibt es nur am Telefon (#59).
-    assert "per_mail_schicken" not in namen
+    # Mail aus dem Gespraech darf auch Elektra (#63).
+    assert "per_mail_schicken" in namen
     assert all(w in [s["name"] for s in ALL_TOOL_SCHEMAS] for w in namen)
     assert set(namen) == set(FERN_WERKZEUGE)
 
@@ -90,9 +99,42 @@ async def test_abweisungen(dienst):
     s4, _ = await _anfrage(port, "/werkzeuge/gibt_es_nicht", methode="POST", koerper=b"{}")
     s5, _ = await _anfrage(port, "/werkzeuge/add_shopping_item", methode="POST", koerper=b"kaputt")
     s6, _ = await _anfrage(port, "/irgendwas")
-    s7, _ = await _anfrage(port, "/werkzeuge/per_mail_schicken", methode="POST", koerper=b"{}")
-    assert (s1, s2, s3, s4, s5, s6, s7) == (401, 401, 404, 404, 400, 404, 404)
+    assert (s1, s2, s3, s4, s5, s6) == (401, 401, 404, 404, 400, 404)
     assert aufrufe == []
+
+
+async def test_per_mail_schicken_ueber_den_dienst_mit_empfaengerpruefung(monkeypatch):
+    from kitelefon.tools import handle_per_mail_schicken
+
+    monkeypatch.setattr("kitelefon.personen.EMPFAENGER", ["florian"])
+    monkeypatch.setattr("kitelefon.personen.ERLAUBTE_ADRESSEN", [])
+    queue = FakeMailQueue()
+
+    async def ausfuehren(name, args):
+        assert name == "per_mail_schicken"
+        return handle_per_mail_schicken(args, queue)
+
+    srv = await start_server(ausfuehren, host="127.0.0.1", port=0, token="geheim")
+    port = srv.sockets[0].getsockname()[1]
+    try:
+        s1, a1 = await _anfrage(
+            port,
+            "/werkzeuge/per_mail_schicken",
+            methode="POST",
+            koerper=json.dumps({"an": "florian", "betreff": "B", "text": "T"}).encode(),
+        )
+        s2, a2 = await _anfrage(
+            port,
+            "/werkzeuge/per_mail_schicken",
+            methode="POST",
+            koerper=json.dumps({"an": "fremd@example.org", "betreff": "B", "text": "T"}).encode(),
+        )
+    finally:
+        srv.close()
+        await srv.wait_closed()
+    assert s1 == 200 and a1["ergebnis"]["ok"] is True and a1["ergebnis"]["task_id"] == 7
+    assert s2 == 200 and a2["ergebnis"]["ok"] is False
+    assert queue.gesehen == [("B", "T", "florian")]
 
 
 def test_settings_haben_den_dienst_standardmaessig_aus(monkeypatch, ohne_kitelefon_env):
