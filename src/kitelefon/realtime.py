@@ -84,7 +84,7 @@ class RealtimeSession:
         vad_prefix_padding_ms: int = 500,
         vad_silence_ms: int = 500,
         vad_type: str = "semantic_vad",
-        vad_eagerness: str = "low",
+        vad_eagerness: str = "medium",
         reanchor_every: int = 5,
         freisprechen: bool = False,
         wohnort: str = "",
@@ -214,7 +214,7 @@ class RealtimeSession:
         semantic_vad: das Modell beurteilt am Gesagten, ob der Satz fertig
         klingt, und wartet bei einem angefangenen Satz laenger. Es gibt dort
         weder Schwellwert noch Vorlauf noch Pause. eagerness steuert die
-        maximale Wartezeit (low = Anrufer ausreden lassen).
+        maximale Wartezeit (low = lange warten, medium = Standard).
         create_response/interrupt_response stehen ausdruecklich auf true:
         Antwort nach dem Zug und Barge-in wie bei server_vad.
         Quelle: https://developers.openai.com/api/docs/guides/realtime-vad

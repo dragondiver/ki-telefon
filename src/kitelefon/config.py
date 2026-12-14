@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     vad_type: str = "semantic_vad"
     # Nur bei semantic_vad: wie schnell das Modell den Zug beendet.
     # low laesst den Anrufer ausreden. Erlaubt: low, medium, high, auto.
-    vad_eagerness: str = "low"
+    vad_eagerness: str = "medium"
     # Server-VAD (nur bei vad_type=server_vad). Gratwanderung zwischen
     # Fehl-Barge-in (zu niedrig) und nicht erkannten leisen/tiefen Stimmen
     # (zu hoch). Am Geraet abstimmen.

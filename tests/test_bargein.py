@@ -173,12 +173,12 @@ async def _turn_detection(**kwargs):
 
 
 @pytest.mark.asyncio
-async def test_vorgabe_ist_semantic_vad_mit_eagerness_low():
+async def test_vorgabe_ist_semantic_vad_mit_eagerness_medium():
     """#58: eine Pause von 0,8 s mitten im Satz beendete den Zug."""
     vad = await _turn_detection()
     assert vad == {
         "type": "semantic_vad",
-        "eagerness": "low",
+        "eagerness": "medium",
         "create_response": True,
         "interrupt_response": True,
     }
