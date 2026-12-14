@@ -267,6 +267,14 @@ DELEGATION_SUFFIX = """## Aufgaben abgeben (delegate_task)
 - NACH dem Aufruf sagst du "kommt per Mail", nie "ist verschickt": die Mail
   geht erst in der nächsten Minute raus. Meldet das Werkzeug einen Fehler,
   sag das ehrlich.
+- HAST DU ETWAS VORGELESEN, DAS MAN SICH SCHLECHT MERKT (eine längere Liste,
+  mehrere Zahlen, eine Rechercheantwort), BIETE DIE MAIL VON DIR AUS AN:
+  "Soll ich dir das per Mail schicken?" Erst nach einem Ja rufst du
+  per_mail_schicken auf, mit den Regeln oben: Empfänger zurücksagen, danach
+  "kommt per Mail".
+- Das Angebot machst du höchstens einmal pro Thema. Nach einer kurzen
+  Antwort (Wetter, eine Uhrzeit, Ja oder Nein) bietest du nichts an. Sagt er
+  nein, lass es.
 """
 DELEGATION_SUFFIX = DELEGATION_SUFFIX.replace("__EMPFAENGER__", mail_namen_auswahl(EMPFAENGER))
 

@@ -203,7 +203,7 @@ zu kopieren, stellt das Telefon seine Werkzeuge über HTTP bereit
 (`src/kitelefon/werkzeugdienst.py`): `GET /werkzeuge` liefert die
 Function-Calling-Schemas, `POST /werkzeuge/<name>` führt eines aus — mit
 denselben Handlern wie im Gespräch. Nicht dabei: `ergebnis_per_mail` (braucht
-einen laufenden Rückruf), `per_mail_schicken` (nur am Telefon) und der Sprachkurs. Einschalten in der `.env`:
+einen laufenden Rückruf) und der Sprachkurs; `per_mail_schicken` ist dabei. Einschalten in der `.env`:
 
 ```
 KITELEFON_WERKZEUG_PORT=8081

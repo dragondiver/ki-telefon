@@ -395,6 +395,17 @@ def test_delegation_fragt_nach_dem_zustellweg():
     assert "Bei E-Mail auch,\n  an wen: " in DELEGATION_SUFFIX
 
 
+def test_delegation_bietet_die_mail_von_sich_aus_an():
+    """#63: nach Schwer-Merkbarem fragt die Figur selbst, einmal pro Thema."""
+    from kitelefon.roles import DELEGATION_SUFFIX
+
+    assert "Soll ich dir das per Mail schicken?" in DELEGATION_SUFFIX
+    assert "höchstens einmal pro Thema" in DELEGATION_SUFFIX
+    assert "Erst nach einem Ja" in DELEGATION_SUFFIX
+    # Die bestehende Frage bei delegate_task bleibt.
+    assert "'callback'" in DELEGATION_SUFFIX and "'email'" in DELEGATION_SUFFIX
+
+
 def test_sagen_ist_nicht_tun_gilt_fuer_alle_rollen():
     """Die Regel stand ein Jahr lang nur bei den Rezepten.
 
