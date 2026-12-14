@@ -1,8 +1,14 @@
+import logging
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+logger = logging.getLogger(__name__)
+
+VAD_TYPES = ("semantic_vad", "server_vad")
+VAD_EAGERNESS = ("low", "medium", "high", "auto")
 
 
 class Settings(BaseSettings):
@@ -24,7 +30,16 @@ class Settings(BaseSettings):
     # Getrennt je Figur — was Hein weiss, weiss Marlene nicht. Kostet nach
     # jedem Anruf einen Claude-Aufruf, deshalb bewusst abschaltbar.
     role_memory: bool = False
-    # Server-VAD. Gratwanderung zwischen Fehl-Barge-in (zu niedrig) und
+    # Satzende-Erkennung. semantic_vad (Standard): das Modell beurteilt am
+    # Gesagten, ob der Satz fertig klingt, und wartet bei einem angefangenen
+    # Satz laenger (#58). server_vad: reine Stillezeit, Schwellwert und
+    # Pause aus den vad_*-Werten unten. Rueckweg ohne Deploy:
+    # KITELEFON_VAD_TYPE=server_vad.
+    vad_type: str = "semantic_vad"
+    # Nur bei semantic_vad: wie schnell das Modell den Zug beendet.
+    # low laesst den Anrufer ausreden. Erlaubt: low, medium, high, auto.
+    vad_eagerness: str = "low"
+    # Server-VAD (nur bei vad_type=server_vad). Gratwanderung zwischen Fehl-Barge-in (zu niedrig) und
     # nicht erkannten leisen/tiefen Stimmen (zu hoch). Am Geraet abstimmen.
     vad_threshold: float = 0.6
     vad_prefix_padding_ms: int = 500
@@ -92,6 +107,24 @@ class Settings(BaseSettings):
     # Netzausfall beim Abheben nicht die Fehleransage bedeutet.
     sprachkurs_snapshot_path: Path = Path("sprachkurs_kontext.txt")
     sprachkurs_spool_dir: Path = Path("sprachkurs_spool")
+
+    @field_validator("vad_type", "vad_eagerness", mode="before")
+    @classmethod
+    def _vad_wert_pruefen(cls, value, info):
+        erlaubt = VAD_TYPES if info.field_name == "vad_type" else VAD_EAGERNESS
+        vorgabe = cls.model_fields[info.field_name].default
+        if isinstance(value, str) and value.strip().lower() in erlaubt:
+            return value.strip().lower()
+        # Das Telefon darf wegen eines Tippfehlers in der .env nicht
+        # ausfallen: Vorgabe nehmen und laut warnen.
+        logger.warning(
+            "KITELEFON_%s=%r ist ungueltig (erlaubt: %s), nehme %s",
+            info.field_name.upper(),
+            value,
+            ", ".join(erlaubt),
+            vorgabe,
+        )
+        return vorgabe
 
 
 def load_settings() -> Settings:

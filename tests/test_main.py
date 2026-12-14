@@ -67,6 +67,8 @@ class _FakeSettings:
     vad_threshold = 0.6
     vad_prefix_padding_ms = 500
     vad_silence_ms = 800
+    vad_type = "semantic_vad"
+    vad_eagerness = "low"
     openai_model = "gpt-realtime-2.1-mini"
     sprachkurs_model = "gpt-realtime-2.1-mini"
     rundfunk_verleih_url = ""  # Freisprechen (#38) nicht eingerichtet

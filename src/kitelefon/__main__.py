@@ -315,6 +315,9 @@ class _Lazy:
                 vad_threshold=self._settings.vad_threshold,
                 vad_prefix_padding_ms=self._settings.vad_prefix_padding_ms,
                 vad_silence_ms=call.vad_silence_ms,
+                # Sprachkurs: Pause je Level (2,5 bis 3 s) ist ein
+                # abgestimmter Wert, semantic_vad kennt ihn nicht.
+                vad_type="server_vad",
             )
         else:
             transport = await self._transport_future
@@ -328,6 +331,8 @@ class _Lazy:
                 vad_threshold=self._settings.vad_threshold,
                 vad_prefix_padding_ms=self._settings.vad_prefix_padding_ms,
                 vad_silence_ms=self._settings.vad_silence_ms,
+                vad_type=self._settings.vad_type,
+                vad_eagerness=self._settings.vad_eagerness,
                 freisprechen=bool(self._settings.rundfunk_verleih_url),
                 wohnort=self._settings.wohnort,
             )

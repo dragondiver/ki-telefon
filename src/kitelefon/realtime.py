@@ -83,6 +83,8 @@ class RealtimeSession:
         vad_threshold: float = 0.6,
         vad_prefix_padding_ms: int = 500,
         vad_silence_ms: int = 500,
+        vad_type: str = "semantic_vad",
+        vad_eagerness: str = "low",
         reanchor_every: int = 5,
         freisprechen: bool = False,
         wohnort: str = "",
@@ -98,6 +100,8 @@ class RealtimeSession:
         self._vad_threshold = vad_threshold
         self._vad_prefix_padding_ms = vad_prefix_padding_ms
         self._vad_silence_ms = vad_silence_ms
+        self._vad_type = vad_type
+        self._vad_eagerness = vad_eagerness
         # Je laenger das Gespraech, desto weiter rutschen die Anweisungen im
         # Kontext nach hinten — Jean-Lucs Akzent verschwand nach einiger
         # Zeit. Alle N Antworten wird die Session-Konfiguration erneut
@@ -204,6 +208,39 @@ class RealtimeSession:
             self._transition(SessionState.CLOSING)
         await self._transport.close()
 
+    def _turn_detection(self) -> dict[str, Any]:
+        """Satzende-Erkennung der Session (#58).
+
+        semantic_vad: das Modell beurteilt am Gesagten, ob der Satz fertig
+        klingt, und wartet bei einem angefangenen Satz laenger. Es gibt dort
+        weder Schwellwert noch Vorlauf noch Pause. eagerness steuert die
+        maximale Wartezeit (low = Anrufer ausreden lassen).
+        create_response/interrupt_response stehen ausdruecklich auf true:
+        Antwort nach dem Zug und Barge-in wie bei server_vad.
+        Quelle: https://developers.openai.com/api/docs/guides/realtime-vad
+
+        server_vad: reine Stillezeit. Gratwanderung: zu niedriger Schwellwert
+        und die KI hoert ihr eigenes Uebersprechen im Hoerer als Anrufer
+        (Fehl-Barge-in), zu hoher und leise oder tiefe Stimmen werden nicht
+        erkannt (bis 2026-08-05 0.85, im Buero verstand das Telefon damit
+        mehrere Kollegen schlecht). prefix_padding_ms ist der Puffer VOR dem
+        erkannten Sprechbeginn und rettet die ersten Silben.
+        Per KITELEFON_VAD_* am Geraet abstimmbar.
+        """
+        if self._vad_type == "semantic_vad":
+            return {
+                "type": "semantic_vad",
+                "eagerness": self._vad_eagerness,
+                "create_response": True,
+                "interrupt_response": True,
+            }
+        return {
+            "type": "server_vad",
+            "threshold": self._vad_threshold,
+            "prefix_padding_ms": self._vad_prefix_padding_ms,
+            "silence_duration_ms": self._vad_silence_ms,
+        }
+
     async def _send_session_update(self) -> None:
         payload = {
             "type": "session.update",
@@ -221,21 +258,7 @@ class RealtimeSession:
                 "audio": {
                     "input": {
                         "format": {"type": "audio/pcm", "rate": 24000},
-                        "turn_detection": {
-                            "type": "server_vad",
-                            # Gratwanderung: zu niedrig und die KI hört ihr
-                            # eigenes Übersprechen im Hörer als Anrufer
-                            # (Fehl-Barge-in), zu hoch und leise oder tiefe
-                            # Stimmen werden gar nicht erst erkannt. Stand
-                            # bis 2026-08-05 auf 0.85 — im Büro verstand
-                            # das Telefon damit mehrere Kollegen schlecht.
-                            # Per KITELEFON_VAD_* am Gerät abstimmbar.
-                            "threshold": self._vad_threshold,
-                            # Puffer VOR dem erkannten Sprechbeginn. Rettet
-                            # die ersten Silben, wenn jemand leise anfängt.
-                            "prefix_padding_ms": self._vad_prefix_padding_ms,
-                            "silence_duration_ms": self._vad_silence_ms,
-                        },
+                        "turn_detection": self._turn_detection(),
                         "transcription": transkriptions_einstellung(self._role),
                     },
                     "output": {

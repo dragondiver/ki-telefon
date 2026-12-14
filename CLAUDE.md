@@ -141,8 +141,11 @@ Flag setzen, Audio-Aktion danach im normalen Programmfluss
   - `session.type = "realtime"`, `model` in der Session.
   - `output_modalities: ["audio"]` (ersetzt `modalities`).
   - `audio.input.format = {type: "audio/pcm", rate: 24000}`.
-  - `audio.input.turn_detection = {type: "server_vad", threshold: 0.5,
-    prefix_padding_ms: 300, silence_duration_ms: 500}`.
+  - `audio.input.turn_detection`: Standard `{type: "semantic_vad",
+    eagerness: "low", create_response: true, interrupt_response: true}`
+    (#58); per `KITELEFON_VAD_TYPE=server_vad` zurueck zu `{type: "server_vad",
+    threshold, prefix_padding_ms, silence_duration_ms}`. Sprachkurs bleibt
+    immer bei server_vad (Pause je Level).
   - `audio.input.transcription = {model: "gpt-transcribe"}`
     (verschachtelt, GA; whisper-1 halluzinierte am 19.08. ganze Sätze).
   - `audio.output.format = {type: "audio/pcm", rate: 24000}` + `voice`.
