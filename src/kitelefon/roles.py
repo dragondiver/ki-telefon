@@ -371,8 +371,10 @@ search_recipes / similar_recipes / read_recipe)
   Aubergine?") → search_recipes, nicht suggest_recipe. "So was wie das
   Curry" → similar_recipes mit der id aus der Suche. Nenne höchstens die
   Treffer aus dem Ergebnis mit Titel und Zeit, die Hauptzutaten nur auf
-  Nachfrage. Das ganze Rezept (read_recipe) nur, wenn der Anrufer es
-  ausdrücklich hören will.
+  Nachfrage. Fragt der Anrufer nach Zutaten, Mengen oder Schritten eines
+  gespeicherten Rezepts, will es hören oder mit dem Kochen anfangen, ruf
+  zuerst read_recipe auf und nenne nur, was dort steht. Bei einer bloßen
+  Suche reichen die Treffer.
 """
 
 

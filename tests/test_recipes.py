@@ -548,6 +548,22 @@ def test_kochbuch_werkzeuge_im_schema_und_bei_elektra():
         assert name in FERN_WERKZEUGE
 
 
+def test_read_recipe_beschreibung_nennt_zutaten_mengen_schritte_und_kochbeginn():
+    """Issue #65: Das Modell darf Mengen und Schritte nicht aus dem Kopf nennen."""
+    beschreibung = next(s for s in ALL_TOOL_SCHEMAS if s["name"] == "read_recipe")["description"]
+    for anlass in ("Zutaten", "Mengen", "Schritte", "Kochen anfangen"):
+        assert anlass in beschreibung
+    assert "NUR" not in beschreibung
+    assert "bloßen Suche" in beschreibung
+
+
+def test_rollentext_sperrt_read_recipe_nicht_mehr_auf_ausdruecklich():
+    from kitelefon.roles import RECIPES_SUFFIX
+
+    assert "ausdrücklich hören" not in RECIPES_SUFFIX
+    assert "zuerst read_recipe" in RECIPES_SUFFIX
+
+
 @pytest.mark.asyncio
 async def test_call_manager_leitet_die_werkzeuge_weiter(monkeypatch):
     import kitelefon.call_manager as cm
