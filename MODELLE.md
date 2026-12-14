@@ -8,11 +8,11 @@ Gerätewert in 1Password ändert, trägt ihn hier mit Datum nach.
 Spalten: **Code** = Wert oder Default im Code, **Gerät** = was tatsächlich läuft
 (1Password/Unit, mit Prüfdatum), **Denken** = thinking bzw. reasoning.effort.
 
-Gerät: kitelefon, `~/telefon-ai/.env` (geprüft 01.11.2026). `KITELEFON_SPRACHKURS_MODEL` ist dort nicht gesetzt, es gilt der Code-Default.
+Gerät: kitelefon, `~/telefon-ai/.env`. Die Zeile `openai_model` ist am 14.12.2026 geprüft, die übrigen Zeilen am 01.11.2026. `KITELEFON_SPRACHKURS_MODEL` ist dort nicht gesetzt, es gilt der Code-Default.
 
 | Stelle | Zweck | Anbieter | Code | Gerät | Denken |
 |---|---|---|---|---|---|
-| `config.py` `openai_model` (`KITELEFON_OPENAI_MODEL`), `realtime.py` | Live-Gespräch am Telefon, alle Figuren außer Camille | OpenAI Realtime | `gpt-realtime-2.1` | seit 14.12.2026 `gpt-realtime-2.1` per systemd-Drop-in; `.env` noch `gpt-realtime-2.1-mini`, Umstellung in 1Password offen | – |
+| `config.py` `openai_model` (`KITELEFON_OPENAI_MODEL`), `realtime.py` | Live-Gespräch am Telefon, alle Figuren außer Camille | OpenAI Realtime | `gpt-realtime-2.1` | `gpt-realtime-2.1` (1Password, geprüft 14.12.2026) | – |
 | `config.py` `sprachkurs_model` (`KITELEFON_SPRACHKURS_MODEL`) | Camille, Französisch-Sprachkurs am Telefon | OpenAI Realtime | `gpt-realtime-2.1-mini` | Default | – |
 | `realtime.py` `TRANSKRIPTIONS_MODELL` | Mitschrift der Gespräche für Protokoll und Auswertung | OpenAI | `gpt-transcribe` | wie Code | – |
 | `agents/websuche.py` | Schnelle Websuche mitten im Gespräch (Telefon und Elektra), Antwort in Sekunden | Anthropic | `claude-haiku-5-5` | wie Code | aus |
