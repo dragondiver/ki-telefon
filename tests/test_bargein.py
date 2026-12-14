@@ -207,3 +207,54 @@ async def test_server_vad_payload_wie_bisher():
 async def test_server_vad_schwelle_ist_nicht_mehr_die_alte_hohe():
     vad = await _turn_detection(vad_type="server_vad")
     assert vad["threshold"] < 0.85
+
+
+@pytest.mark.asyncio
+async def test_anweisungen_werden_im_langen_gespraech_aufgefrischt():
+    """Jean-Lucs Akzent verschwand nach einiger Zeit: je laenger das
+    Gespraech, desto weiter rutschen die Anweisungen im Kontext nach
+    hinten. Alle N Antworten geht die Session-Konfiguration erneut raus."""
+    transport = FakeTransport()
+    session = RealtimeSession(
+        transport=transport,
+        role=ROLES[0],
+        on_audio=lambda b: None,
+        tool_handler=lambda n, a: {},
+        reanchor_every=3,
+    )
+    task = await _bis_gespraech(transport, session)
+    vorher = sum(1 for m in transport.sent if m["type"] == "session.update")
+
+    for _ in range(3):
+        transport.inject({"type": "response.done"})
+        await asyncio.sleep(0.02)
+
+    nachher = sum(1 for m in transport.sent if m["type"] == "session.update")
+    assert nachher == vorher + 1, "nach der dritten Antwort muss aufgefrischt werden"
+
+    await transport.close()
+    await task
+
+
+@pytest.mark.asyncio
+async def test_auffrischen_laesst_sich_abschalten():
+    transport = FakeTransport()
+    session = RealtimeSession(
+        transport=transport,
+        role=ROLES[0],
+        on_audio=lambda b: None,
+        tool_handler=lambda n, a: {},
+        reanchor_every=0,
+    )
+    task = await _bis_gespraech(transport, session)
+    vorher = sum(1 for m in transport.sent if m["type"] == "session.update")
+
+    for _ in range(6):
+        transport.inject({"type": "response.done"})
+        await asyncio.sleep(0.01)
+
+    nachher = sum(1 for m in transport.sent if m["type"] == "session.update")
+    assert nachher == vorher
+
+    await transport.close()
+    await task

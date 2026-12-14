@@ -39,8 +39,9 @@ class Settings(BaseSettings):
     # Nur bei semantic_vad: wie schnell das Modell den Zug beendet.
     # low laesst den Anrufer ausreden. Erlaubt: low, medium, high, auto.
     vad_eagerness: str = "low"
-    # Server-VAD (nur bei vad_type=server_vad). Gratwanderung zwischen Fehl-Barge-in (zu niedrig) und
-    # nicht erkannten leisen/tiefen Stimmen (zu hoch). Am Geraet abstimmen.
+    # Server-VAD (nur bei vad_type=server_vad). Gratwanderung zwischen
+    # Fehl-Barge-in (zu niedrig) und nicht erkannten leisen/tiefen Stimmen
+    # (zu hoch). Am Geraet abstimmen.
     vad_threshold: float = 0.6
     vad_prefix_padding_ms: int = 500
     # War 500ms, brach am 2026-08-12 bei nachdenklichem Sprechen mit

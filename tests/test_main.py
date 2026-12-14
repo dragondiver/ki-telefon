@@ -68,7 +68,7 @@ class _FakeSettings:
     vad_prefix_padding_ms = 500
     vad_silence_ms = 800
     vad_type = "semantic_vad"
-    vad_eagerness = "low"
+    vad_eagerness = "medium"
     openai_model = "gpt-realtime-2.1-mini"
     sprachkurs_model = "gpt-realtime-2.1-mini"
     rundfunk_verleih_url = ""  # Freisprechen (#38) nicht eingerichtet
@@ -136,3 +136,57 @@ async def test_lazy_begruessen_vor_inner_wird_von_run_genau_einmal_nachgeholt(mo
     assert lazy._inner.begruesst == 1
     assert lazy._inner.gelaufen is True
     assert lazy._begruessung_pending is False  # nicht nochmal beim naechsten begruessen()
+
+
+# --- #58: welche Satzende-Erkennung bekommt welcher Anruf -----------------
+
+
+class _KapselSession:
+    """Faengt die Argumente ab, mit denen _Lazy.run() RealtimeSession baut."""
+
+    kwargs: dict = {}
+
+    def __init__(self, **kwargs):
+        type(self).kwargs = kwargs
+
+    async def run(self):
+        pass
+
+
+async def test_normaler_anruf_reicht_vad_typ_und_eagerness_aus_den_settings_durch(monkeypatch):
+    monkeypatch.setattr("kitelefon.__main__.RealtimeSession", _KapselSession)
+    transport_future = asyncio.Future()
+    transport_future.set_result(object())
+
+    await _lazy(transport_future).run()
+
+    assert _KapselSession.kwargs["vad_type"] == "semantic_vad"
+    assert _KapselSession.kwargs["vad_eagerness"] == "medium"
+    assert _KapselSession.kwargs["vad_silence_ms"] == 800
+
+
+async def test_sprachkurs_bleibt_bei_server_vad_mit_pause_je_level(monkeypatch):
+    """Die Pause je Level (2,5 bis 3 s) kennt semantic_vad nicht — der
+    Sprachkurs darf nie auf semantic_vad umgestellt werden, auch wenn der
+    Standard der Settings es ist."""
+
+    class _Call:
+        instructions = "x"
+        vad_silence_ms = 2500
+
+    monkeypatch.setattr("kitelefon.__main__.RealtimeSession", _KapselSession)
+    monkeypatch.setattr("kitelefon.__main__.start_sprachkurs_call", lambda settings: _Call())
+    monkeypatch.setattr(
+        "kitelefon.__main__.make_sprachkurs_tool_handler", lambda call, fallback: fallback
+    )
+    transport_future = asyncio.Future()
+    transport_future.set_result(object())
+    lazy = _lazy(transport_future)
+    lazy._ist_sprachkurs = True
+
+    await lazy.run()
+    lazy.vorrat_task.cancel()
+
+    assert _KapselSession.kwargs["vad_type"] == "server_vad"
+    assert _KapselSession.kwargs["vad_silence_ms"] == 2500
+    assert "vad_eagerness" not in _KapselSession.kwargs
