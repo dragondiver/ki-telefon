@@ -164,7 +164,7 @@ class TaskQueue:
         return False
 
     def mail_aus_gespraech(self, betreff: str, text: str, an: str) -> int | None:
-        log.warning("Lokaler Puffer: Mail '%s' laesst sich nicht in Auftrag geben", betreff)
+        log.warning("Lokaler Puffer: Mail laesst sich nicht in Auftrag geben")
         return None
 
     def zustellung_aendern(self, task_id: int, weg: str, an: str) -> bool:
@@ -224,7 +224,9 @@ class RemoteTaskQueue:
                 conn.commit()
                 return row[0]
         except Exception as e:  # noqa: BLE001 — mitten im Gespraech, nie werfen
-            log.warning("Mail '%s' nicht in Auftrag gegeben: %s", betreff, e)
+            # Nur der Typ: psycopg-Fehlertexte koennen Zeilenwerte (DETAIL)
+            # enthalten, also Betreff und Mailtext.
+            log.warning("Mail nicht in Auftrag gegeben: %s", type(e).__name__)
             return None
 
     def als_zugestellt_melden(self, task_id: int) -> bool:

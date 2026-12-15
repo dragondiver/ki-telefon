@@ -671,6 +671,11 @@ def _wohin(weg: str) -> str:
 MAIL_BETREFF_MAX = 200
 MAIL_TEXT_MAX = 20_000
 
+# Werkzeuge, bei denen nur der Name ins Log darf: Betreff, Text und Empfaenger
+# einer Mail gehoeren nicht ins Protokoll (#72, #79). Alle anderen loggen ihre
+# Argumente weiter, das erleichtert die Fehlersuche.
+NUR_NAME_LOGGEN = frozenset({"per_mail_schicken"})
+
 
 def handle_per_mail_schicken(raw_args: dict[str, Any], queue: TaskSink) -> dict[str, Any]:
     """Einen Text aus dem Gespraech per Mail in Auftrag geben.

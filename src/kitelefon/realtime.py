@@ -8,7 +8,7 @@ from enum import Enum
 from typing import Any, Protocol
 
 from kitelefon.roles import Role, full_instructions
-from kitelefon.tools import ALL_TOOL_SCHEMAS
+from kitelefon.tools import ALL_TOOL_SCHEMAS, NUR_NAME_LOGGEN
 
 log = logging.getLogger(__name__)
 
@@ -379,11 +379,18 @@ class RealtimeSession:
             args = {}
         # Ohne diese beiden Zeilen sieht man im Protokoll nur, DASS gesucht
         # wurde, nicht wonach — das machte die Fehlersuche zum Ratespiel.
-        log.info("Tool-Aufruf %s%s", name, args)
+        nur_name = name in NUR_NAME_LOGGEN
+        if nur_name:
+            log.info("Tool-Aufruf %s (Argumente ausgelassen)", name)
+        else:
+            log.info("Tool-Aufruf %s%s", name, args)
         result = self._tool_handler(name, args)
         if inspect.isawaitable(result):
             result = await result
-        log.info("Tool-Ergebnis %s: %s", name, result)
+        if nur_name:
+            log.info("Tool-Ergebnis %s (ausgelassen)", name)
+        else:
+            log.info("Tool-Ergebnis %s: %s", name, result)
 
         await self._transport.send(
             json.dumps(

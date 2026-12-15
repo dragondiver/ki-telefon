@@ -27,7 +27,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable
 
-from kitelefon.tools import ALL_TOOL_SCHEMAS
+from kitelefon.tools import ALL_TOOL_SCHEMAS, NUR_NAME_LOGGEN
 
 log = logging.getLogger(__name__)
 
@@ -98,7 +98,7 @@ def make_handler(ausfuehren: Ausfuehren, *, token: str):
                     except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as e:
                         writer.write(_antwort(400, {"message": f"kein gültiges JSON: {e}"}))
                     else:
-                        if name == "per_mail_schicken":
+                        if name in NUR_NAME_LOGGEN:
                             # Mailtext und Empfaenger gehoeren nicht ins Log.
                             log.info("Fernaufruf %s", name)
                         else:
