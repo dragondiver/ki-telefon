@@ -130,3 +130,19 @@ def test_remote_ohne_datenbank_wirft_nicht(monkeypatch, tmp_path):
     monkeypatch.setattr(tasks_mod.psycopg, "connect", kaputt)
     q = RemoteTaskQueue("postgresql://x", fallback=TaskQueue(tmp_path / "f.db"))
     assert q.mail_aus_gespraech("B", "T", "") is None
+
+
+@pytest.mark.parametrize("laenge,ok", [(199, True), (200, True), (201, False)])
+def test_betreff_laengengrenze(erlaubt, laenge, ok):
+    q = _Merker()
+    out = handle_per_mail_schicken({"betreff": "b" * laenge, "text": "T"}, q)
+    assert out["ok"] is ok
+    assert len(q.gesehen) == (1 if ok else 0)
+
+
+@pytest.mark.parametrize("laenge,ok", [(20_000, True), (20_001, False)])
+def test_text_laengengrenze(erlaubt, laenge, ok):
+    q = _Merker()
+    out = handle_per_mail_schicken({"betreff": "B", "text": "t" * laenge}, q)
+    assert out["ok"] is ok
+    assert len(q.gesehen) == (1 if ok else 0)

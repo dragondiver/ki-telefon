@@ -149,3 +149,26 @@ def test_katalog_enthaelt_die_haushalts_werkzeuge():
     namen = {s["name"] for s in ALL_TOOL_SCHEMAS if s["name"] in FERN_WERKZEUGE}
 
     assert {"web_suche", "merke", "erinnere", "vergiss"} <= namen
+
+
+async def test_fernaufruf_per_mail_schicken_loggt_keine_argumente(caplog):
+    import logging
+
+    async def ausfuehren(name, args):
+        return {"ok": True}
+
+    srv = await start_server(ausfuehren, host="127.0.0.1", port=0, token="geheim")
+    port = srv.sockets[0].getsockname()[1]
+    try:
+        with caplog.at_level(logging.INFO):
+            await _anfrage(
+                port,
+                "/werkzeuge/per_mail_schicken",
+                methode="POST",
+                koerper=json.dumps({"betreff": "GEHEIMBETREFF", "text": "GEHEIMTEXT"}).encode(),
+            )
+    finally:
+        srv.close()
+        await srv.wait_closed()
+    assert "Fernaufruf per_mail_schicken" in caplog.text
+    assert "GEHEIM" not in caplog.text
