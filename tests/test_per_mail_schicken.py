@@ -146,3 +146,21 @@ def test_text_laengengrenze(erlaubt, laenge, ok):
     out = handle_per_mail_schicken({"betreff": "B", "text": "t" * laenge}, q)
     assert out["ok"] is ok
     assert len(q.gesehen) == (1 if ok else 0)
+
+
+def test_fehler_beim_anlegen_loggt_keinen_betreff(monkeypatch, tmp_path, caplog):
+    import logging
+
+    def kaputt(*a, **kw):
+        raise RuntimeError("DETAIL: Failing row contains (GEHEIMBETREFF, GEHEIMTEXT)")
+
+    monkeypatch.setattr(tasks_mod.psycopg, "connect", kaputt)
+    q = RemoteTaskQueue("postgresql://x", fallback=TaskQueue(tmp_path / "f.db"))
+    with caplog.at_level(logging.INFO):
+        assert q.mail_aus_gespraech("GEHEIMBETREFF", "GEHEIMTEXT", "") is None
+        assert (
+            TaskQueue(tmp_path / "g.db").mail_aus_gespraech("GEHEIMBETREFF", "GEHEIMTEXT", "")
+            is None
+        )
+    assert "GEHEIM" not in caplog.text
+    assert "RuntimeError" in caplog.text
