@@ -335,7 +335,9 @@ READ_RECIPE_TOOL_SCHEMA: dict[str, Any] = {
         "Wort für Wort aus 'zutaten' und 'schritte', nichts dazuerfinden. "
         "Bei Rezepten mit Reitern zählen die Schritte in jedem Reiter neu ab "
         "1, so wie das Küchen-Display sie zeigt; nenne sie als "
-        "'<Reiter>, Schritt n'."
+        "'<Reiter>, Schritt n'. Nährwerte pro Portion stehen, falls "
+        "vorhanden, in 'naehrwerte_pro_portion'; fehlt das Feld, gibt es "
+        "keine Angaben."
     ),
     "parameters": {
         "type": "object",

@@ -524,6 +524,39 @@ def _reiter_und_schritte(daten: dict) -> tuple[list[dict], list[str]]:
     return [], flach
 
 
+_NAEHRWERTE = (
+    ("caloriesPerServing", "kalorien", "kcal"),
+    ("proteinPerServing", "eiweiss", "g"),
+    ("fatPerServing", "fett", "g"),
+    ("saturatedFatPerServing", "gesaettigte_fettsaeuren", "g"),
+    ("carbsPerServing", "kohlenhydrate", "g"),
+    ("sugarPerServing", "zucker", "g"),
+    ("fiberPerServing", "ballaststoffe", "g"),
+)
+
+
+def _naehrwerte(daten: dict) -> dict:
+    """Nährwerte pro Portion mit Einheit; Decimal kommt als String ("285.00").
+
+    Fehlende, null oder unlesbare Werte fallen weg.
+    """
+    ergebnis = {}
+    for feld, name, einheit in _NAEHRWERTE:
+        roh = daten.get(feld)
+        if roh is None or isinstance(roh, bool):
+            continue
+        try:
+            zahl = float(roh)
+        except (TypeError, ValueError):
+            continue
+        if zahl != zahl or zahl in (float("inf"), float("-inf")):
+            continue
+        zahl = round(zahl, 1)
+        text = str(int(zahl)) if zahl == int(zahl) else str(zahl)
+        ergebnis[name] = f"{text} {einheit}"
+    return ergebnis
+
+
 async def handle_read_recipe(args: dict, transport=None) -> dict:
     recipe_id = str(args.get("recipe_id") or "").strip()
     if not recipe_id or "/" in recipe_id or ".." in recipe_id:
@@ -559,4 +592,7 @@ async def handle_read_recipe(args: dict, transport=None) -> dict:
         antwort["reiter"] = reiter
     else:
         antwort["schritte"] = schritte
+    naehrwerte = _naehrwerte(daten)
+    if naehrwerte:
+        antwort["naehrwerte_pro_portion"] = naehrwerte
     return antwort
