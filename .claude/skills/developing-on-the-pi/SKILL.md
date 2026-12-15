@@ -35,8 +35,8 @@ the tree is clean or the other instance's work is committed.
 ## Testing
 
 - Full suite on the Pi: `uv run --extra dev python -m pytest -q` (via the login-shell wrapper).
-- **On the Mac there is no `uv`** — don't go hunting for it. The checked-out venv
-  works directly: `.venv/bin/python -m pytest -q`. Use this when the Pi is powered
+- **On the Mac `uv` lives at `~/.local/bin/uv`**, so the same command works there.
+  The checked-out venv also works directly: `.venv/bin/python -m pytest -q`. Use this when the Pi is powered
   off; the pure-logic suite doesn't need hardware.
 - Hardware-dependent tests carry the `pi` marker; the pure-logic suite runs on both
   machines and should stay green on both.

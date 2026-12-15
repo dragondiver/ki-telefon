@@ -728,10 +728,13 @@ auf dem Pi auscheckt.
 ## Tests
 
 ```bash
-pytest                  # Unit-Tests, schnell
-pytest -m live          # echte OpenAI Realtime API (default-skipped)
-pytest -m pi            # nur auf Pi-Hardware
+uv run --extra dev python -m pytest -q            # Unit-Tests, schnell
+uv run --extra dev python -m pytest -q -m live    # echte OpenAI Realtime API (default-skipped)
+uv run --extra dev python -m pytest -q -m pi      # nur auf Pi-Hardware
 ```
+
+Immer über `uv run --extra dev python -m pytest` starten, nicht über ein bloßes
+`pytest`: Ein fremdes pytest im PATH (z. B. aus Homebrew) sammelt die Tests falsch ein.
 
 ## Konventionen
 
