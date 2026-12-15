@@ -98,15 +98,9 @@ def make_handler(ausfuehren: Ausfuehren, *, token: str):
                     except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as e:
                         writer.write(_antwort(400, {"message": f"kein gültiges JSON: {e}"}))
                     else:
-                        if name == "per_mail_schicken":
-                            # Mailtext und Empfaenger gehoeren nicht ins Log.
-                            log.info("Fernaufruf %s", name)
-                        else:
-                            log.info(
-                                "Fernaufruf %s(%s)",
-                                name,
-                                json.dumps(args, ensure_ascii=False)[:120],
-                            )
+                        log.info(
+                            "Fernaufruf %s(%s)", name, json.dumps(args, ensure_ascii=False)[:120]
+                        )
                         try:
                             ergebnis = await asyncio.wait_for(ausfuehren(name, args), 30)
                         except Exception as e:  # noqa: BLE001 — der Aufrufer soll es vorlesen koennen

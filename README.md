@@ -55,7 +55,7 @@ Auf dem Mac als Entwicklungsmaschine: Leertaste = Hörer ab/auflegen,
 
 - **Python ≥ 3.11, asyncio** — eine Event-Loop, klare Cancellation bei
   Mid-Call-Hangup, niedrige CPU-Last auf dem Pi.
-- **OpenAI Realtime API** (GA, WebSocket, PCM16 mono 24 kHz, Semantic-VAD).
+- **OpenAI Realtime API** (GA, WebSocket, PCM16 mono 24 kHz, Server-VAD).
   Function-Calling-Schema bringt die Tools (`src/kitelefon/tools.py`) mit, der Realtime-Loop
   routet eingehende Calls an die passenden Handler.
 - **Plattform-Abstraktion via Protocol** — `HookSwitch` und `Dialer` haben

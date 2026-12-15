@@ -335,7 +335,9 @@ READ_RECIPE_TOOL_SCHEMA: dict[str, Any] = {
         "Wort für Wort aus 'zutaten' und 'schritte', nichts dazuerfinden. "
         "Bei Rezepten mit Reitern zählen die Schritte in jedem Reiter neu ab "
         "1, so wie das Küchen-Display sie zeigt; nenne sie als "
-        "'<Reiter>, Schritt n'."
+        "'<Reiter>, Schritt n'. Nährwerte pro Portion stehen, falls "
+        "vorhanden, in 'naehrwerte_pro_portion'; fehlt das Feld, gibt es "
+        "keine Angaben."
     ),
     "parameters": {
         "type": "object",
@@ -666,10 +668,6 @@ def _wohin(weg: str) -> str:
     }.get(weg, f"per {weg}")
 
 
-MAIL_BETREFF_MAX = 200
-MAIL_TEXT_MAX = 20_000
-
-
 def handle_per_mail_schicken(raw_args: dict[str, Any], queue: TaskSink) -> dict[str, Any]:
     """Einen Text aus dem Gespraech per Mail in Auftrag geben.
 
@@ -680,16 +678,6 @@ def handle_per_mail_schicken(raw_args: dict[str, Any], queue: TaskSink) -> dict[
     text = str(raw_args.get("text") or "").strip()
     if not betreff or not text:
         return {"ok": False, "error": "Betreff und Text duerfen nicht leer sein."}
-    if len(betreff) > MAIL_BETREFF_MAX:
-        return {
-            "ok": False,
-            "error": f"Der Betreff ist zu lang (hoechstens {MAIL_BETREFF_MAX} Zeichen).",
-        }
-    if len(text) > MAIL_TEXT_MAX:
-        return {
-            "ok": False,
-            "error": f"Der Text ist zu lang (hoechstens {MAIL_TEXT_MAX} Zeichen).",
-        }
 
     an = str(raw_args.get("an") or "").strip()
     if an:

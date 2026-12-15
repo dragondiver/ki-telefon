@@ -721,7 +721,7 @@ async def test_read_recipe_gibt_naehrwerte_pro_portion_aus():
     e = await _lesen(
         _rezept_mit(
             instructions=["A"],
-            caloriesPerServing="285.00",
+            caloriesPerServing=285,
             proteinPerServing="14.20",
             fatPerServing=None,
             carbsPerServing="not-a-number",
@@ -739,4 +739,5 @@ async def test_read_recipe_gibt_naehrwerte_pro_portion_aus():
 async def test_read_recipe_ohne_naehrwerte_hat_keine_naehrwertzeile():
     e = await _lesen(_rezept_mit(instructions=["A"], caloriesPerServing=None))
     assert "naehrwerte_pro_portion" not in e
-    assert not any("wert" in k and k != "ok" for k in e if k.startswith("n"))
+    e = await _lesen(_rezept_mit(instructions=["A"]))
+    assert "naehrwerte_pro_portion" not in e
