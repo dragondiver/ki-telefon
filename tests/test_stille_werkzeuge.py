@@ -85,3 +85,38 @@ async def test_sprechendes_werkzeug_bleibt_unveraendert_laut(werkzeug):
     )
     await s._handle_server_event({"type": "response.done"})
     assert len(_gesendete(t, "response.create")) == 1
+
+
+async def test_per_mail_schicken_loggt_nur_den_namen(caplog):
+    import logging
+
+    t = FakeTransport()
+    s = RealtimeSession(
+        transport=t,
+        role=ROLES[0],
+        on_audio=lambda b: None,
+        tool_handler=lambda n, a: {"ok": True, "ack": "Betreff GEHEIMBETREFF"},
+    )
+    with caplog.at_level(logging.INFO):
+        await s._dispatch_function_call(
+            {
+                "name": "per_mail_schicken",
+                "call_id": "c1",
+                "arguments": '{"betreff": "GEHEIMBETREFF", "text": "GEHEIMTEXT"}',
+            }
+        )
+    assert "per_mail_schicken" in caplog.text
+    assert "GEHEIMBETREFF" not in caplog.text
+    assert "GEHEIMTEXT" not in caplog.text
+
+
+async def test_anderes_werkzeug_loggt_argumente_weiter(caplog):
+    import logging
+
+    t = FakeTransport()
+    s = _session(t)
+    with caplog.at_level(logging.INFO):
+        await s._dispatch_function_call(
+            {"name": "get_weather", "call_id": "c1", "arguments": '{"ort": "SICHTBAR"}'}
+        )
+    assert "SICHTBAR" in caplog.text
