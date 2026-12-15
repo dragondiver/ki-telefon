@@ -426,7 +426,7 @@ Für schnellen Wiederaufbau nach Boardwechsel — in dieser Reihenfolge:
 - [ ] `python scripts/test_dial.py` — Wählscheibe zählt richtige Ziffern
 - [ ] `python scripts/list_audio.py` + Loopback — Karte, `default`, echter Ton
 - [ ] `python scripts/test_bell.py` — Klingel schlägt an (⚠️ laut)
-- [ ] `uv run --extra dev pytest -q` — Test-Suite grün
+- [ ] `uv run --extra dev python -m pytest -q` — Test-Suite grün
 - [ ] Ersten Anruf tätigen
 
 **Nach jeder mechanischen Arbeit** (Kühler montieren, löten, schrumpfen,
