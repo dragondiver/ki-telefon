@@ -52,6 +52,14 @@ STUECK_BYTES = 4800
 # So lange gilt die Wiedergabe als laufend, nachdem das letzte Stück raus
 # ist und bevor die Bridge `wiedergabe aktiv:true` gemeldet hat.
 SENDE_NACHLAUF_S = 0.1
+# PCM16 mono 24 kHz: Bytes je Sekunde (Vertrag oben) — Grundlage der Schaetzung,
+# wann das Gerät fertig gespielt haben muss.
+BYTES_PRO_S = 24000 * 2
+# Rueckfall (#87): kommt `wiedergabe aktiv:false` nicht an (Ausgabe-Takt-Fehler
+# in der Bridge, rundfunk#323), gilt das Gerät höchstens bis zum geschätzten Ende
+# des zuletzt geschickten Tons plus diese Zeit als spielend. Danach geht das
+# Mikrofon wieder durch.
+WIEDERGABE_NACHSPIELZEIT_S = 3.0
 # Antwort auf `verleihen` — die Bridge schließt nach 10 s ohne Nachricht.
 VERLEIH_TIMEOUT_S = 10.0
 VERBINDUNGS_TIMEOUT_S = 5.0
@@ -124,6 +132,8 @@ class NetzAudioIO:
         self._letzter_signal_frame: float | None = None
         self._letzte_wiedergabe: float | None = None
         self._letztes_stueck: float | None = None
+        # Geschätztes Ende des geschickten Tons (Uhr-Zeit), Grundlage des Rückfalls.
+        self._spiel_ende = 0.0
         self.frames_vom_geraet = 0
         self.frames_ans_geraet = 0
 
@@ -261,6 +271,8 @@ class NetzAudioIO:
         verworfen = self._ausgabe.qsize()
         log.info("clear_playback (Netz): Anlass=%s, verworfene Stuecke=%d", anlass, verworfen)
         self._puffer_leeren()
+        # Das Gerät verwirft seinen Rest: ab jetzt ist nichts mehr zu erwarten.
+        self._spiel_ende = self._uhr()
         if self._ws is not None:
             self._ausgabe.put_nowait(_LEEREN)
 
@@ -273,7 +285,9 @@ class NetzAudioIO:
                     continue
                 await ws.send(posten)
                 self.frames_ans_geraet += 1
-                self._letztes_stueck = self._uhr()
+                jetzt = self._uhr()
+                self._letztes_stueck = jetzt
+                self._spiel_ende = max(self._spiel_ende, jetzt) + len(posten) / BYTES_PRO_S
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 — Verbindung weg: der Leser meldet es
@@ -287,8 +301,18 @@ class NetzAudioIO:
         Bridge das erste Stück angenommen und `wiedergabe aktiv:true`
         gemeldet hat.
         """
-        if self._geraet_spielt or not self._ausgabe.empty():
+        if not self._ausgabe.empty():
             return True
+        if self._geraet_spielt:
+            ueberfaellig = self._uhr() - (self._spiel_ende + WIEDERGABE_NACHSPIELZEIT_S)
+            if ueberfaellig <= 0:
+                return True
+            log.warning(
+                "Kein `wiedergabe aktiv:false` der Bridge, %.1f s nach dem geschätzten "
+                "Ende des Tons — Mikrofon wird wieder durchgelassen (#87)",
+                WIEDERGABE_NACHSPIELZEIT_S + ueberfaellig,
+            )
+            self._geraet_spielt = False
         return (
             self._letztes_stueck is not None
             and self._uhr() - self._letztes_stueck < SENDE_NACHLAUF_S
@@ -326,6 +350,8 @@ class NetzAudioIO:
         if typ == "wiedergabe":
             self._geraet_spielt = bool(nachricht.get("aktiv"))
             self._letzte_wiedergabe = self._uhr()
+            if self._geraet_spielt:
+                self._spiel_ende = max(self._spiel_ende, self._letzte_wiedergabe)
             return False
         if typ == "geraet_weg":
             return True
