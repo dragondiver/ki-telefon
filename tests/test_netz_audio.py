@@ -190,8 +190,12 @@ async def test_wachhund_helfer_sehen_wiedergabe_als_puls_und_signal():
         assert audio.sekunden_seit_mic_frame() == pytest.approx(3.0)
         assert audio.sekunden_seit_signal() is None  # Nullen sind kein Signal
 
+        await audio.play(
+            b"\x01\x00" * 24000 * 30
+        )  # 30 s Ton ans Geraet (#87: Rueckfall-Schaetzung)
+        await _bis(lambda: audio.frames_ans_geraet == 300)
         await bridge.sende({"type": "wiedergabe", "aktiv": True})
-        await _bis(lambda: audio.is_playing)
+        await _bis(lambda: audio._geraet_spielt)
         uhr[0] += 30.0  # das Geraet spielt, die Bridge schickt keine Frames
         assert audio.sekunden_seit_mic_frame() == 0.0
         assert audio.sekunden_seit_signal() == 0.0
