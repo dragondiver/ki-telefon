@@ -201,7 +201,10 @@ class RemoteTaskQueue:
         Heim-Agenten holt nur 'queued' und fasst sie nie an, der Zusteller
         findet sie innerhalb einer Minute und schickt die Mail. Betreff und
         Text landen als description und result, so baut deliver._mail die
-        Mail. Kein Schema- und kein Heim-Agent-Eingriff noetig.
+        Mail. Kein Schema-Eingriff noetig. Das Feld payload_json.quelle
+        erkennt der Heim-Agent (heim-agent#147): Betreff genau der des Modells,
+        ohne Praefix und ohne Antwort-Marke, eine Antwort startet keine
+        Folgeaufgabe (ki-telefon#74).
         """
         try:
             with psycopg.connect(self._url, connect_timeout=2) as conn:
