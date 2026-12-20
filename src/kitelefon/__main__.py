@@ -442,7 +442,7 @@ async def _async_main() -> None:
             # stünde man vor einem Telefon, das einfach nichts tut.
             log.error(
                 "Herunterfahren fehlgeschlagen (Exit %d) — passwortloses sudo "
-                "eingerichtet? Siehe README.",
+                "eingerichtet? Siehe README.de.md.",
                 rc,
             )
 

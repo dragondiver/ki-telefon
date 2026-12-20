@@ -1,260 +1,327 @@
 # kitelefon
 
-Fotos, Schaltplan und Bauprotokoll stehen auf der
-[Projektseite](https://dragondiver.github.io/ki-telefon/projekt/) (Deutsch und Englisch).
+[Deutsche Version](README.de.md)
 
-Beiträge zum Projekt im Blog: <https://fhuber.com/#p-ki-telefon> (Deutsch), <https://fhuber.com/en/#p-ki-telefon> (English).
+Photos, wiring diagram and build log are on the
+[project page](https://dragondiver.github.io/ki-telefon/projekt/) (German and English).
 
-Ein altes analoges Tischtelefon wird zum sprechenden Haushalts-Assistenten.
-Hörer abheben, Rolle wählen, reden — die Stimme am anderen Ende erkennt, was
-du willst, und erledigt es: Musik abspielen, Einkaufsliste pflegen, Rezepte
-vorschlagen, Aufgaben für später notieren.
+Posts about the project on the blog: <https://fhuber.com/en/#p-ki-telefon> (English), <https://fhuber.com/#p-ki-telefon> (German).
 
-Inspiriert vom Make-Magazin-Projekt „KI-Telefon" (Ausgabe 2/26), aber
-eigenständig implementiert und auf einen agentischen Pfad ausgebaut.
+An old analog desk telephone becomes a talking household assistant.
+Lift the handset, dial a role, talk. The voice on the other end understands
+what you want and does it: play music, keep the shopping list, suggest
+recipes, note tasks for later.
 
-Eine Einschränkung vorab: Der Französischkurs (Rolle 3) kommt aus dem Paket
-`sprachkurs`, das in einem privaten Repository liegt und in `pyproject.toml`
-als feste Abhängigkeit steht. Ohne Lesezugriff darauf schlägt `uv sync` fehl.
+The idea comes from the Make magazine project "KI-Telefon" (issue 2/26).
+This code is an independent implementation and goes further, to an agentic path.
+
+Issues and pull requests are welcome, in English or in German.
+
+## For readers outside this household
+
+This project was built for one household. Some parts need other systems of the
+author. This list says what runs without them and what does not.
+
+Language: the prompts, the voices and the speech transcription are German by default.
+Role 8 speaks English and role 3 speaks French. All other roles speak German.
+The transcription is set to German for every role except 3 and 8
+(`transkriptions_einstellung` in `src/kitelefon/realtime.py`).
+The files in `docs/`, the comments and the identifiers in `src/` are in German.
+They are not translated. A glossary of the German terms is at the end of this file.
+
+What runs without any other system of the author:
+
+- The core call loop: handset, dial, OpenAI Realtime API, roles 1, 2 and 4 to 9.
+  You need Python 3.11 or newer and an `OPENAI_API_KEY`. On a Mac, the space bar
+  is the handset and the keys 1 to 9 are the dial. No Pi and no hardware are required.
+- Weather (`get_weather`, Open-Meteo, no key). You need an `ANTHROPIC_API_KEY` for recipes,
+  web search and role memory.
+- Spotify with your own Spotify app and your own Connect speaker (`SPOTIFY_*`).
+- The tool service (`KITELEFON_WERKZEUG_PORT`). It is part of this repository.
+- Delegated tasks. They go to the local file `tasks.db` when
+  `KITELEFON_TASKS_DATABASE_URL` is empty. Nothing in this repository processes them
+  (see "Delegation" below).
+
+What does not run, or needs another repository:
+
+- `sprachkurs` (private repository, French course, role 3). It is a normal entry in the
+  `dependencies` list of `pyproject.toml`, not an optional extra and not a dependency
+  group. The entry points to a private GitHub repository at a fixed commit.
+  Without read access, `uv sync` fails. This was measured with a clean git
+  configuration and no credentials: `git fetch` of the fixed commit stops with
+  "could not read Username for 'https://github.com'" (exit code 128). The same
+  repository URL returns HTTP 404 without a login. The package is not on PyPI, so
+  `pip install -e ".[dev]"` fails too ("No matching distribution found for sprachkurs").
+  The Python code imports `sprachkurs` only inside functions, so everything else
+  can run without it. A reader without access can run the tests like this:
+
+  ```bash
+  uv sync --frozen --extra dev --no-install-package sprachkurs
+  uv run --no-sync python -m pytest -q
+  ```
+
+  Seven tests that need the package fail. All other tests pass. They are in
+  `tests/test_config_sprachkurs.py` and `tests/test_sprachkurs_call.py`.
+  Without the package and without a snapshot file, a call to role 3 ends with an
+  error tone and an entry in the log.
+  Plain `uv run` syncs the environment again and then fails on the private repository.
+  Use `uv run --no-sync`.
+- `rundfunk` (private repository): the "Elektra" speech device and its bridge. It is only
+  needed for hands-free mode (`freisprechen`). When `KITELEFON_RUNDFUNK_VERLEIH_URL` and
+  `KITELEFON_RUNDFUNK_AGENT_TOKEN` are empty, hands-free mode is off. The tools then
+  answer "not set up". The code that talks to the bridge is in `src/kitelefon/netz_audio.py`.
+- `heim-agent` (public repository): it works through the task queue, sends results
+  back by mail or as a callback (`rueckruf`). Without it,
+  tasks stay in `tasks.db` and no mail or callback comes back. Callbacks are off by default
+  (`KITELEFON_CALLBACK_PORT=0`).
+- `mise-en-place` (public repository): shopping list and cookbook. It is optional.
+  You need your own instance (`KITELEFON_MISE_EN_PLACE_URL` and
+  `KITELEFON_MISE_EN_PLACE_SECRET`).
+- Home Assistant (call counter, `HA_URL` and `HA_TOKEN`) is optional. When the
+  values are missing, the phone counts calls but does not report them.
 
 ```
 ┌──────────────┐    PCM16 24kHz    ┌─────────────────────────┐
-│  Wählscheibe │ ─────────────────▶│  OpenAI Realtime API    │
-│   + Hörer    │ ◀──────────────── │ (gpt-realtime-2.1)      │
+│  Dial        │ ─────────────────▶│  OpenAI Realtime API    │
+│  + handset   │ ◀──────────────── │ (gpt-realtime-2.1)      │
 └──────────────┘                   └─────────┬───────────────┘
-                                             │ Function-Calling
+                                             │ Function calling
                        ┌─────────────────────┼─────────────────────┐
                        ▼                     ▼                     ▼
                 ┌──────────────┐     ┌──────────────┐     ┌──────────────┐
                 │   Spotify    │     │ Mise-en-Place│     │  Claude API  │
-                │  Connect →   │     │  Einkaufs-   │     │ (Opus 5.5) → │
-                │  Evoke Play  │     │   liste +    │     │   Rezept     │
-                │              │     │  Rezepte     │     │  Generator   │
+                │  Connect →   │     │  Shopping    │     │ (Opus 5.5) → │
+                │  Evoke Play  │     │   list +     │     │   recipe     │
+                │              │     │  recipes     │     │  generator   │
                 └──────────────┘     └──────────────┘     └──────────────┘
                                              ▲
                                              └── confirm_recipe
                                                  (POST /api/agent/recipes)
 ```
 
-## Was du am Telefon machen kannst
+## What you can do on the phone
 
-| Hörer ab, dann sagen…                                  | Was passiert                                                       |
+The roles speak German by default. Say the requests in German. The table shows them in English.
+
+| Handset up, then say…                                   | What happens                                                       |
 | ------------------------------------------------------- | ------------------------------------------------------------------ |
-| „Spiel meine Playlist Sonntagsfrühstück."               | Eigene Playlist startet auf dem Evoke Play (per Connect). Welches Konto, klärt die Kaskade unten. |
-| „Spiel was von Queen."                                  | Künstler-Top-Tracks via Search-API.                                |
-| „Wer singt das gerade?"                                 | Liest Titel + Künstler des laufenden Stücks vor.                   |
-| „Brötchen auf die Einkaufsliste, sechs Stück."          | Landet sofort in Mise-en-Place.                                    |
-| „Schlag mir was für Pasta mit Spinat vor."              | Claude generiert ein vollständiges Rezept, KI liest die Zusammen­fassung vor. „Mit Knoblauch" → verfeinert. „Ja, speicher" → in Mise-en-Place. |
-| „Hab ich ein Rezept mit Aubergine?"                     | `search_recipes` fragt das Kochbuch in Mise-en-Place, nennt höchstens drei Treffer mit Titel und Zeit. `similar_recipes` und `read_recipe` folgen auf Nachfrage. |
-| „Erinnere mich morgen früh ans Brot, per Email an X."   | In die lokale SQLite-Queue → asynchroner Agent (Phase 2).          |
+| "Play my playlist Sunday breakfast."                    | Your own playlist starts on the Evoke Play (through Connect). The cascade below decides which account is used. |
+| "Play something by Queen."                              | Top tracks of the artist, through the search API.                  |
+| "Who is singing this?"                                  | Reads out title and artist of the current track.                   |
+| "Put rolls on the shopping list, six of them."          | Goes straight into Mise-en-Place.                                  |
+| "Suggest something with pasta and spinach."             | Claude generates a complete recipe. The AI reads out the summary. "With garlic" refines it. "Yes, save it" stores it in Mise-en-Place. |
+| "Do I have a recipe with eggplant?"                     | `search_recipes` queries the cookbook in Mise-en-Place and names at most three hits with title and time. `similar_recipes` and `read_recipe` follow when you ask. |
+| "Remind me tomorrow morning about the bread, by email to X." | Goes into the local SQLite queue, then to an asynchronous agent (Phase 2). |
 
-Auf dem Mac als Entwicklungsmaschine: Leertaste = Hörer ab/auflegen,
-1–9 = Rolle. Auf dem Pi: echter Gabelschalter und echte Wählscheibe.
+On the Mac as development machine: space bar = handset up/down,
+1–9 = role. On the Pi: real hook switch and real dial.
 
-## Architektur
+## Architecture
 
-- **Python ≥ 3.11, asyncio** — eine Event-Loop, klare Cancellation bei
-  Mid-Call-Hangup, niedrige CPU-Last auf dem Pi.
-- **OpenAI Realtime API** (GA, WebSocket, PCM16 mono 24 kHz, Semantic-VAD).
-  Function-Calling-Schema bringt die Tools (`src/kitelefon/tools.py`) mit, der Realtime-Loop
-  routet eingehende Calls an die passenden Handler.
-- **Plattform-Abstraktion via Protocol** — `HookSwitch` und `Dialer` haben
-  jeweils eine Keyboard- (Mac) und eine GPIO-Implementation (Pi).
-  `KITELEFON_PLATFORM=mac|pi` schaltet.
-- **Live-Tools laufen synchron im Gespräch** (Musik, Einkaufsliste, Rezepte
-  generieren + speichern). **Lange Aufgaben werden via `delegate_task` in
-  SQLite-Queue** geschrieben — Phase-2-Agenten holen sie dort ab.
-- **State-Machine im Realtime-Client explizit** (CONNECTING → SESSION_CREATED
-  → LISTENING → USER_SPEAKING → ASSISTANT_RESPONDING → …) — debugbar, und
-  Pre-Warming der Session läuft während des Freitons.
-- **Jitter-Puffer für Audio-Out**, Half-Duplex auf dem Mac gegen Echo
-  (`KITELEFON_HALF_DUPLEX=true`), Voll-Duplex auf dem Pi (echter Hörer
-  isoliert Lautsprecher/Mikrofon).
+- **Python ≥ 3.11, asyncio.** One event loop, clean cancellation when the
+  caller hangs up mid-call, low CPU load on the Pi.
+- **OpenAI Realtime API** (GA, WebSocket, PCM16 mono 24 kHz, semantic VAD).
+  The function-calling schema ships with the tools (`src/kitelefon/tools.py`).
+  The realtime loop routes incoming calls to the matching handlers.
+- **Platform abstraction through a protocol.** `HookSwitch` and `Dialer` each
+  have a keyboard implementation (Mac) and a GPIO implementation (Pi).
+  `KITELEFON_PLATFORM=mac|pi` switches between them.
+- **Live tools run synchronously during the conversation** (music, shopping list,
+  recipe generation and saving). **Long tasks are written to the SQLite queue
+  with `delegate_task`.** Phase 2 agents pick them up there.
+- **The state machine in the realtime client is explicit** (CONNECTING → SESSION_CREATED
+  → LISTENING → USER_SPEAKING → ASSISTANT_RESPONDING → …). This helps debugging.
+  The session is pre-warmed during the dial tone.
+- **Jitter buffer for audio out.** Half duplex on the Mac against echo
+  (`KITELEFON_HALF_DUPLEX=true`), full duplex on the Pi (the real handset
+  isolates speaker and microphone).
 
-## Live-Integrationen
+## Live integrations
 
-### Spotify (Duo-Konto-Kaskade)
+### Spotify (two-account cascade)
 
-Steuert per Spotify Connect den **Pure Evoke Play** (Vorgabe) oder die
-**Anlage**: das Gerät kommt als Parameter `geraet` (`evoke` | `anlage`) mit,
-das Konto folgt der Person (telefon-ai#60). Der Connect-Name je Gerät steht
-in `SPOTIFY_DEVICE_NAME` bzw. `SPOTIFY_DEVICE_NAME_ANLAGE`. Mit Spotify Duo
-(zwei Konten) erkennt das Telefon **nicht** an der Stimme, sondern in einer
-sauberen Kaskade, wer dran ist:
+The phone controls the **Pure Evoke Play** (default) or the **sound system**
+through Spotify Connect. The device comes as the parameter `geraet`
+(`evoke` | `anlage`), and the account follows the person (telefon-ai#60).
+The Connect name of each device is set in `SPOTIFY_DEVICE_NAME` and
+`SPOTIFY_DEVICE_NAME_ANLAGE`. With Spotify Duo (two accounts), the phone does
+**not** recognize the caller by voice. A cascade decides who is calling:
 
-1. Beim Abheben: „Wer ist da?" → Name fürs ganze Gespräch.
-2. Selbstnennung im Wunsch: „Hier Florian, spiel meine Abendliste" → Name
-   wird direkt mitgegeben.
-3. Unbekannt: Handler sucht die Playlist in **beiden** Konten. Genau ein
-   Treffer → spielt. Mehrere → KI fragt gezielt zurück. Keiner → KI fragt
-   nach dem Konto.
+1. When the handset goes up: "Who is there?" The name is used for the whole conversation.
+2. The caller names themselves in the request: "This is Florian, play my evening
+   list". The name is passed on directly.
+3. Unknown: the handler searches for the playlist in **both** accounts. Exactly one
+   hit: it plays. More than one: the AI asks a precise question. No hit: the AI
+   asks which account.
 
-PKCE-OAuth pro Konto via `scripts/spotify_auth.py --account <name>`. Die
-erzeugten `token_<name>.json` enthalten langlebige Refresh-Tokens
-(automatische Rotation wird persistiert). Für Playlists, die nicht in
-`/me/playlists` auftauchen (z. B. von anderen geteilte Listen), gibt's eine
-kleine `playlists.json` als Name→URI-Shortcut; beim ersten Musikwunsch prüft
-der Dienst jede ID einmal und meldet tote Einträge im Journal. Spotifys
-algorithmische Listen (Daylist, Discover Weekly, Release Radar) sind seit
-Nov 2024 für Drittanbieter-Apps gar nicht mehr erreichbar — `spotify_play`
-sagt das direkt, statt zu suchen (telefon-ai#66).
+PKCE OAuth per account with `scripts/spotify_auth.py --account <name>`. The
+generated `token_<name>.json` files contain long-lived refresh tokens
+(automatic rotation is persisted). Some playlists do not appear in
+`/me/playlists` (for example lists shared by other people). For these, a small
+`playlists.json` maps a name to a URI. At the first music request, the service
+checks each ID once and reports dead entries in the journal. Spotify's
+algorithmic lists (Daylist, Discover Weekly, Release Radar) have not been
+available to third-party apps at all since November 2024. `spotify_play` says
+this directly and does not search (telefon-ai#66).
 
-#### Token erneuern (abgelaufen)
+#### Renew the token (expired)
 
-Erkennbar im Journal an `Spotify-Token-Refresh für 'konto2' fehlgeschlagen
-(HTTP 400): invalid_grant`; am Telefon sagt die KI, die Anmeldung sei
-abgelaufen. Der Flow läuft auf dem Mac, weil der Pi keinen Browser hat:
+You see it in the journal: `Spotify-Token-Refresh für 'konto2' fehlgeschlagen
+(HTTP 400): invalid_grant`. On the phone, the AI says that the login has
+expired. The flow runs on the Mac, because the Pi has no browser:
 
 ```bash
-# 1. Im Browser bei Spotify ausloggen oder ein privates Fenster nehmen,
-#    damit die Anmeldung mit dem richtigen Konto passiert.
+# 1. Log out of Spotify in the browser or use a private window,
+#    so that the login uses the right account.
 cd ~/Development/telefon-ai && uv run python scripts/spotify_auth.py --account konto2
-# 2. Datei auf den Pi (Rechte 600 bleiben erhalten, Datei ist gitignored):
+# 2. Copy the file to the Pi (permissions 600 are kept, the file is gitignored):
 scp token_konto2.json kitelefon:~/telefon-ai/token_konto2.json
-# 3. Dienst neu starten — die Konten werden beim Start geladen, nicht pro Aufruf:
+# 3. Restart the service. The accounts are loaded at start, not per call:
 ssh kitelefon 'sudo systemctl restart kitelefon.service'
 ```
 
-Prüfen ohne Anruf, über den Werkzeug-Dienst auf dem Pi (Token aus `.env`):
+To check without a call, use the tool service on the Pi (token from `.env`):
 
 ```bash
 curl -s -X POST http://127.0.0.1:8081/werkzeuge/spotify_now_playing \
   -H "x-agent-token: $TOKEN" -H 'content-type: application/json' -d '{"wer":"konto2"}'
 ```
 
-Im Journal muss danach `POST https://accounts.spotify.com/api/token "HTTP/1.1 200 OK"`
-stehen. Ein `204 No Content` von `currently-playing` heißt nur „nichts läuft“.
+After that, the journal must show `POST https://accounts.spotify.com/api/token "HTTP/1.1 200 OK"`.
+A `204 No Content` from `currently-playing` only means "nothing is playing".
 
-Stand 16.09.2026: `/me/player/devices` listet je Konto nur die Geräte, die
-dieses Konto zuletzt angesprochen hat (Konto 1: Evoke, Konto 2: Anlage). Beide
-Konten dürfen beide Geräte nutzen, sehen sie aber nicht gleichzeitig. Fehlt
-das gewünschte Gerät in der Liste des gewählten Kontos, sagt das Telefon,
-was zu tun ist („Die Anlage kennt das Konto von Paula noch nicht. Bitte
+As of 16.09.2026: `/me/player/devices` lists, for each account, only the devices
+that this account addressed last (account 1: Evoke, account 2: sound system).
+Both accounts can use both devices, but they do not see both at the same time.
+When the wanted device is missing in the list of the chosen account, the phone
+says what to do ("Die Anlage kennt das Konto von Paula noch nicht. Bitte
 verbinde dich einmalig mit deinem iPhone in der Spotify-App mit der Anlage
-…") — eine Übernahme ist weder per Web-API noch per Home Assistant noch per
-Zeroconf-`addUser` mit unserer App-ID möglich (gemessen 16./18.09.2026), also
-wird sie nicht versucht.
+…", in English: the sound system does not know Paula's account yet, please
+connect once from your iPhone in the Spotify app). A takeover is not possible
+with web API, Home Assistant or Zeroconf `addUser` with our app ID (measured
+16./18.09.2026). So the code does not try it.
 
-### Mise-en-Place (Familien-Haushalts-App)
+### Mise-en-Place (family household app)
 
-- **Einkaufsliste:** `add_shopping_item` postet direkt an
-  `POST /api/agent/shopping/items` (Bearer-Auth, `AGENT_FAMILY_EMAIL`
-  bestimmt die Familie).
-- **Rezepte:** `suggest_recipe` ruft die **Claude API** auf der
-  Telefon-Seite (Opus 5.5 via `messages.parse()` mit Pydantic-Schema,
-  Prompt-Caching für den System-Prompt). Der Entwurf wird im Modul
-  zwischen­ge­speichert, die Realtime-KI bekommt eine Zusammenfassung zum
-  Vorlesen. Bei Verfeinerungen („weniger Sahne") wird neu generiert.
-  Bei Zustimmung postet `confirm_recipe` an
-  `POST /api/agent/recipes` — Mise-en-Place ergänzt Nährwerte fire-and-forget.
-- **Kochbuch durchsuchen:** `search_recipes` (`GET /api/agent/recipes`, Suchtext
-  und Filter `quick`, `proteinRich`, `fiberRich`), `similar_recipes`
-  (`/{id}/similar`) und `read_recipe` (`/{id}`, bei Fragen nach Zutaten, Mengen oder Schritten und
-  zum Kochbeginn, nicht schon bei der bloßen Suche).
-  Der Code kürzt die Trefferliste auf drei. Elektra bekommt alle drei über den
-  Werkzeug-Dienst.
+- **Shopping list:** `add_shopping_item` posts directly to
+  `POST /api/agent/shopping/items` (bearer auth, `AGENT_FAMILY_EMAIL`
+  sets the family).
+- **Recipes:** `suggest_recipe` calls the **Claude API** on the phone side
+  (Opus 5.5 with `messages.parse()` and a Pydantic schema, prompt caching for
+  the system prompt). The module keeps the draft in memory. The realtime AI gets
+  a summary to read out. For refinements ("less cream"), the recipe is generated
+  again. When the caller agrees, `confirm_recipe` posts to
+  `POST /api/agent/recipes`. Mise-en-Place adds the nutrition values
+  fire-and-forget.
+- **Search the cookbook:** `search_recipes` (`GET /api/agent/recipes`, search text
+  and filters `quick`, `proteinRich`, `fiberRich`), `similar_recipes`
+  (`/{id}/similar`) and `read_recipe` (`/{id}`, for questions about ingredients,
+  amounts or steps and when cooking starts, not already for the plain search).
+  The code cuts the list of hits to three. Elektra gets all three through the
+  tool service.
 
-### Delegation (Phase 2, vorbereitet)
+### Delegation (Phase 2, prepared)
 
-`delegate_task(agent_type, description, deliver_via, deliver_to)` schreibt
-nur in SQLite (`tasks.db`). Wer die Queue abarbeitet, ist bewusst kein Teil
-dieses Repos — ein allgemeiner, mehrere-Provider-fähiger Agent auf eigener
-Hardware ist als separates Vorhaben geplant, `tasks.db` bleibt der stabile
-Vertrag dazwischen. Details:
+`delegate_task(agent_type, description, deliver_via, deliver_to)` only writes
+to SQLite (`tasks.db`). Which program works through the queue is deliberately not
+part of this repository. A general agent for several providers on its own
+hardware is planned as a separate project. `tasks.db` stays the stable contract
+between the two. Details:
 `docs/superpowers/specs/2026-08-09-delegations-schnittstelle-design.md`.
 
-Mails gehen nur an die Namen aus `KITELEFON_PERSONEN` und an Adressen aus
-`NOTIFY_ERLAUBTE_ADRESSEN` (kommagetrennt, Groß-/Kleinschreibung egal, leer heißt
-keine freie Adresse; derselbe Name wie im heim-agent). Gilt für `deliver_to` bei
-`delegate_task` und `zustellung_aendern` sowie für `an` bei `ergebnis_per_mail` und `per_mail_schicken`.
-`per_mail_schicken` mailt einen Text aus dem laufenden Gespräch (Betreff und Text
-schreibt die Figur selbst): Die Queue legt eine fertige Aufgabe an, den Versand
-macht der Zusteller des Heim-Agenten. Der lokale SQLite-Puffer kann das nicht und
-sagt ehrlich nein.
-Jedes andere Ziel lehnt das Werkzeug mit einer Fehlermeldung ab, ohne etwas
-anzulegen oder zu ändern; die erlaubten Adressen stehen nicht in der Meldung. Ein
-leeres Ziel bedeutet weiter den Standardempfänger. Die Aufrufe im Code, die das
-Ziel fest setzen (Auswertungsmail des Sprachkurses), gehen am Werkzeug vorbei und
-sind nicht betroffen.
+Mails go only to the names in `KITELEFON_PERSONEN` and to addresses from
+`NOTIFY_ERLAUBTE_ADRESSEN` (comma separated, case does not matter, empty means
+no free address; same name as in heim-agent). This applies to `deliver_to` in
+`delegate_task` and `zustellung_aendern`, and to `an` in `ergebnis_per_mail` and
+`per_mail_schicken`. `per_mail_schicken` sends a text from the running
+conversation by mail (the character writes subject and text itself). The queue
+creates a finished task, and the deliverer of heim-agent sends the mail. The local
+SQLite buffer cannot do this and says no honestly. The tool rejects every other
+target with an error message and creates or changes nothing. The message does not
+contain the allowed addresses. An empty target still means the default recipient.
+Calls in the code that set the target themselves (the evaluation mail of the
+language course) bypass the tool and are not affected.
 
-### Wetter und Wohnort
+### Weather and place of residence
 
-`get_weather` fragt Open-Meteo (ohne Schlüssel). Wetterfragen laufen laut Prompt
-immer darüber, nie über `web_suche` (#141). Mit `KITELEFON_WOHNORT=<Ort>` gilt
-dieser Ort, wenn der Anrufer keinen nennt oder „hier“, „bei uns“, „zuhause“,
-„bei mir“ sagt; der Prompt nennt ihn dann auch. Leer (Standard) bleibt alles wie
-vorher: ohne Ort fragt die Figur nach. Der Wert steht wie alle anderen im
-1Password-Environment des Repos.
+`get_weather` asks Open-Meteo (no key). According to the prompt, weather
+questions always go through it, never through `web_suche` (#141). With
+`KITELEFON_WOHNORT=<place>`, this place applies when the caller names none or
+says "here", "at our place", "at home" or "at my place" (in German: "hier",
+"bei uns", "zuhause", "bei mir"). The prompt then names it too. Empty (default)
+leaves everything as before: without a place, the character asks. The value
+is in the 1Password environment of the repository, like all the others.
 
-### Websuche und Haushalts-Gedächtnis
+### Web search and household memory
 
-- `web_suche` recherchiert im Netz (Claude API mit Websuche) und liefert eine kurze Antwort zum Vorlesen.
-- `merke` legt eine Notiz unter einem Thema ab (z. B. „Urlaub Italien“); das Thema steht danach mit Anzahl im Prompt.
-- `erinnere` liest die Notizen eines Themas vor.
-- `vergiss` löscht Notizen eines Themas, bei mehreren Treffern nichts.
+- `web_suche` searches the web (Claude API with web search) and returns a short answer to read out.
+- `merke` stores a note under a topic (for example "Urlaub Italien"). After that, the topic appears in the prompt with its count.
+- `erinnere` reads out the notes of a topic.
+- `vergiss` deletes the notes of a topic. With more than one hit, it deletes nothing.
 
-Elektra bekommt alle vier über den Werkzeug-Dienst (unten). Das Tageslimit für Suchen steht in
-`KITELEFON_WEBSUCHE_MAX_PRO_TAG` (Standard 50, `0` sperrt die Suche). Dafür muss `ANTHROPIC_API_KEY` gesetzt sein.
+Elektra gets all four through the tool service (below). The daily limit for
+searches is `KITELEFON_WEBSUCHE_MAX_PRO_TAG` (default 50, `0` blocks the search).
+`ANTHROPIC_API_KEY` must be set for this.
 
-### Werkzeug-Dienst für Elektra (rundfunk)
+### Tool service for Elektra (rundfunk)
 
-Das Sprachgerät im Wohnzimmer soll alles können, was das Telefon kann
-(rundfunk#31). Statt Spotify-Tokens, Mise-en-Place-Schlüssel und Queue-Zugang
-zu kopieren, stellt das Telefon seine Werkzeuge über HTTP bereit
-(`src/kitelefon/werkzeugdienst.py`): `GET /werkzeuge` liefert die
-Function-Calling-Schemas, `POST /werkzeuge/<name>` führt eines aus — mit
-denselben Handlern wie im Gespräch. Nicht dabei: `ergebnis_per_mail` (braucht
-einen laufenden Rückruf) und der Sprachkurs. Einschalten in der `.env`:
+The speech device in the living room must be able to do everything the phone can
+do (rundfunk#31). The phone does not copy Spotify tokens, Mise-en-Place keys
+and queue access. It offers its tools over HTTP instead
+(`src/kitelefon/werkzeugdienst.py`): `GET /werkzeuge` returns the
+function-calling schemas, `POST /werkzeuge/<name>` runs one, with the same
+handlers as in a conversation. Not included: `ergebnis_per_mail` (needs a
+running callback) and the language course. Switch it on in `.env`:
 
 ```
 KITELEFON_WERKZEUG_PORT=8081
-KITELEFON_WERKZEUG_TOKEN=<geheim>     # derselbe Wert als RUNDFUNK_TELEFON_TOKEN auf agent-pi
+KITELEFON_WERKZEUG_TOKEN=<secret>     # same value as RUNDFUNK_TELEFON_TOKEN on agent-pi
 ```
 
-Ohne Token startet der Dienst nicht — er führt Werkzeuge mit unseren
-Geheimnissen aus.
+Without a token, the service does not start. It runs tools with our secrets.
 
-### Freisprechen über Elektra (rundfunk, #38)
+### Hands-free through Elektra (rundfunk, #38)
 
-Der umgekehrte Weg: das Gespräch bleibt beim Telefon (dieselbe OpenAI-Session,
-Rolle, Gedächtnis, Werkzeuge), nur der Audioweg wandert aufs Sprachgerät im
-Wohnzimmer. Die rundfunk-Bridge verleiht das Gerät über
-`ws://<bridge>:8000/verleih` als Netz-Audiogerät — PCM16 mono 24 kHz in
-beide Richtungen, der Vertrag steht in `rundfunk/src/rundfunk/verleih.py`.
-Hier übernimmt `src/kitelefon/netz_audio.py` (`NetzAudioIO`) mit derselben
-Schnittstelle wie `AudioIO`; der `CallManager` tauscht das Backend im
-laufenden Gespräch (`audio_umschalten` / `audio_zurueck`). Verliert die
-Bridge das Gerät, geht es von selbst zurück in den Hörer; Auflegen beendet
-immer und gibt das Gerät zurück. Das Gerät ist halbduplex: während es
-spricht, hört es nicht. Einschalten in der `.env`:
+The reverse way: the conversation stays with the phone (same OpenAI session,
+role, memory, tools). Only the audio path moves to the speech device in the
+living room. The rundfunk bridge lends the device as a network audio device
+through `ws://<bridge>:8000/verleih`. It is PCM16 mono 24 kHz in both
+directions. The contract is in `rundfunk/src/rundfunk/verleih.py`.
+Here `src/kitelefon/netz_audio.py` (`NetzAudioIO`) takes over, with the same
+interface as `AudioIO`. The `CallManager` swaps the backend during a running
+conversation (`audio_umschalten` / `audio_zurueck`). When the bridge loses the
+device, the audio returns to the handset by itself. Hanging up always ends the
+call and returns the device. The device is half duplex: while it speaks, it does
+not listen. Switch it on in `.env`:
 
 ```
 KITELEFON_RUNDFUNK_VERLEIH_URL=ws://agent-pi.local:8000/verleih
-KITELEFON_RUNDFUNK_AGENT_TOKEN=<geheim>   # derselbe Wert wie RUNDFUNK_AGENT_TOKEN auf agent-pi
+KITELEFON_RUNDFUNK_AGENT_TOKEN=<secret>   # same value as RUNDFUNK_AGENT_TOKEN on agent-pi
 ```
 
-Beides leer = kein Freisprechen: die Werkzeuge antworten dann mit „nicht
-eingerichtet", und die Figuren bekommen den Prompt-Abschnitt dazu gar nicht
-erst.
+Both empty = no hands-free mode. The tools then answer "not set up", and the
+characters do not get the prompt section for it at all.
 
-**Auslösen**, zwei Wege, beide nur im laufenden Gespräch:
+**Triggers.** There are two ways. Both work only in a running conversation:
 
-- **Per Sprache:** „schalte auf laut", „Freisprecheinrichtung ein", „mach mal
-  laut" → die Figur ruft das Werkzeug `freisprechen` auf und sagt kurz, dass
-  ihr jetzt über Elektra redet. „Mach wieder leise" / „zurück zum Hörer" →
-  `hoerer_zurueck`. Ist Elektra gerade beschäftigt (Radio, eigenes Gespräch),
-  sagt die Figur das mit dem Grund; ist die Bridge nicht erreichbar, „Elektra
-  ist nicht erreichbar" — das Gespräch bleibt in beiden Fällen im Hörer.
-- **Per Wählscheibe:** die **Ziffer 1** während des Gesprächs schaltet um —
-  einmal hin zu Elektra, noch einmal zurück in den Hörer. Alle anderen Ziffern
-  tun im Gespräch nichts (die 0 fährt weiterhin nur *vor* dem Gespräch
-  herunter). Ziffern, die vor dem Gespräch noch in der Warteschlange lagen,
-  werden beim Gesprächsbeginn verworfen. Das gilt nur für die echte
-  Wählscheibe am Pi; auf dem Mac liest die Tastatur nur vor dem Gespräch.
+- **By voice:** "switch to loud", "hands-free on", "make it loud" (German:
+  "schalte auf laut", "Freisprecheinrichtung ein", "mach mal laut"). The
+  character calls the tool `freisprechen` and says briefly that you now talk
+  through Elektra. "Make it quiet again" or "back to the handset" (German: "mach
+  wieder leise", "zurück zum Hörer") calls `hoerer_zurueck`. When Elektra is busy
+  (radio, its own conversation), the character says so and gives the reason.
+  When the bridge is not reachable, it says "Elektra ist nicht erreichbar"
+  (Elektra is not reachable). In both cases the conversation stays in the handset.
+- **By dial:** **digit 1** during the conversation switches. Once to Elektra,
+  once more back to the handset. All other digits do nothing during the
+  conversation (digit 0 still shuts down only *before* the conversation). Digits
+  that were still in the queue before the conversation are dropped when the
+  conversation starts. This applies only to the real dial on the Pi. On the Mac,
+  the keyboard is read only before the conversation.
 
-Auflegen beendet immer und gibt das Gerät zurück, egal wo das Audio gerade
-läuft. Der Werkzeug-Dienst (oben) bietet `freisprechen`/`hoerer_zurueck`
-nicht an — von Elektra aus ergeben sie keinen Sinn.
+Hanging up always ends the call and returns the device, wherever the audio is
+at that moment. The tool service (above) does not offer
+`freisprechen`/`hoerer_zurueck`. They make no sense from Elektra.
 
 ## Setup
 
@@ -263,175 +330,176 @@ python3.11 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 cp .env.example .env
-# Mindestens OPENAI_API_KEY eintragen.
-# Optional: ANTHROPIC_API_KEY (Rezepte), SPOTIFY_* + token_*.json (Musik),
-#           KITELEFON_MISE_EN_PLACE_SECRET (Einkaufsliste/Rezepte).
+# At least enter OPENAI_API_KEY.
+# Optional: ANTHROPIC_API_KEY (recipes), SPOTIFY_* + token_*.json (music),
+#           KITELEFON_MISE_EN_PLACE_SECRET (shopping list/recipes).
 
-# Spotify einmalig pro Konto (öffnet Browser):
+# Spotify, once per account (opens the browser):
 python scripts/spotify_auth.py --account <name>
 ```
 
-Starten:
+The `pip install` line does not work for readers without access to the private
+`sprachkurs` repository. Use the `uv sync` command from the section "For readers
+outside this household" instead.
+
+Start:
 
 ```bash
 python -m kitelefon
 ```
 
-**Tasten (Mac-Dev):**
+**Keys (Mac dev):**
 
-- Leertaste — Hörer abheben / auflegen
-- 1–9 — Rolle wählen (siehe `roles.py`: Hamburger, Schwabe, **Camille
-  (Französischkurs)**, Verrückter Professor, Gärtnerin, Französischer Koch,
-  Tech-Enthusiast, Java-Entwickler aus Indien, Künstliche Intelligenz). Die 8
-  spricht Englisch, die 3 Französisch, alle anderen Deutsch.
-- Ctrl+C — Beenden
+- Space bar: handset up / down
+- 1–9: choose a role (see `roles.py`: Hamburger, Swabian, **Camille
+  (French course)**, Mad Professor, Gardener, French Chef,
+  Tech Enthusiast, Java Developer from India, Artificial Intelligence). Role 8
+  speaks English, role 3 speaks French, all others speak German.
+- Ctrl+C: quit
 
-## Auf den Pi
+## On the Pi
 
-Hardware: Pi 5, USB-Soundkarte, originaler Gabelschalter (GPIO 5),
-Wählscheibe (GPIO 26), optional H-Brücke für die echte Klingel.
-(Ein CM5-Umzug wurde erprobt und wegen defekter Hardware rückgängig
-gemacht — `docs/pi-inbetriebnahme.md` §10/§11.)
+Hardware: Pi 5, USB sound card, original hook switch (GPIO 5),
+dial (GPIO 26), optionally an H-bridge for the real bell.
+(A move to the CM5 was tested and reversed because of defective hardware.
+See `docs/pi-inbetriebnahme.md` §10/§11.)
 
 ```bash
-# auf dem Pi:
-sudo apt install -y libportaudio2   # System-Lib für sounddevice (nicht im uv-Lock)
+# on the Pi:
+sudo apt install -y libportaudio2   # system library for sounddevice (not in the uv lock)
 uv sync --extra pi                  # gpiozero + lgpio
-python scripts/list_audio.py        # prüfen: USB-Karte + default-Gerät sichtbar
+python scripts/list_audio.py        # check: USB card + default device visible
 ```
 
-`KITELEFON_PLATFORM=pi` und `KITELEFON_HALF_DUPLEX=false` (der echte Hörer
-isoliert akustisch) setzt `deploy/kitelefon.service` per `Environment=`, nicht
-die `.env`. Die `.env` ist auf Mac und Pi dieselbe (1Password-Environment
-`telefon-ai/.env`, heim-agent#87).
-Wer die App auf dem Pi von Hand startet statt über systemd, setzt beide
-Werte selbst (`KITELEFON_PLATFORM=pi KITELEFON_HALF_DUPLEX=false uv run kitelefon`),
-sonst gelten die Standardwerte `mac` und Halbduplex.
+`deploy/kitelefon.service` sets `KITELEFON_PLATFORM=pi` and
+`KITELEFON_HALF_DUPLEX=false` (the real handset isolates acoustically) with
+`Environment=`, not the `.env`. The `.env` is the same on Mac and Pi (1Password
+environment `telefon-ai/.env`, heim-agent#87).
+When you start the app on the Pi by hand and not through systemd, set both
+values yourself (`KITELEFON_PLATFORM=pi KITELEFON_HALF_DUPLEX=false uv run kitelefon`).
+Otherwise the defaults `mac` and half duplex apply.
 
-Audio-Gerät wird **nicht** per Env-Var gewählt — der Code nimmt das
-ALSA-`default`. Auf frischem OS einen resampelnden `plug`-Default anlegen
-(24 kHz → 48 kHz), sonst `paInvalidSampleRate`. Siehe
-`docs/verkabelung.md` → „USB-Soundkarte konfigurieren".
+The audio device is **not** chosen with an environment variable. The code takes
+the ALSA `default`. On a fresh OS, create a resampling `plug` default
+(24 kHz → 48 kHz). Otherwise you get `paInvalidSampleRate`. See
+`docs/verkabelung.md` → "USB-Soundkarte konfigurieren".
 
-Diagnose-Skripte für die Hardware:
+Diagnostic scripts for the hardware:
 
 ```bash
-python scripts/test_gpio.py         # Gabelschalter live (GPIO 5)
-python scripts/test_dial.py         # Wählscheibe live (GPIO 26) — zeigt Ziffer
-python scripts/test_bell.py         # Klingel: 2 Schläge (GPIO 17/27/22)
-python scripts/test_bell_sweep.py   # Klingel-Klang tunen (Frequenz/Duty)
-python scripts/test_bell_probe.py   # 5V-Schiene beim Klingeln protokollieren
+python scripts/test_gpio.py         # hook switch live (GPIO 5)
+python scripts/test_dial.py         # dial live (GPIO 26), shows the digit
+python scripts/test_bell.py         # bell: 2 strikes (GPIO 17/27/22)
+python scripts/test_bell_sweep.py   # tune the bell sound (frequency/duty)
+python scripts/test_bell_probe.py   # log the 5V rail while the bell rings
 ```
 
-### Werkzeugaufrufe des Modells prüfen (ohne Anruf)
+### Check the model's tool calls (without a call)
 
-`scripts/werkzeugaufruf_probe.py` lässt die Rolle „Künstliche Intelligenz“
-(vollständiger Prompt mit Themenliste, `ALL_TOOL_SCHEMAS`, Modell der Rolle)
-gegen die Realtime-API laufen, mit **Text statt Audio**: Satz rein, prüfen,
-welches Werkzeug mit welchen Argumenten gerufen wurde und ob der Text „notiert“
-sagt, ohne dass ein Aufruf kam. Werkzeuge werden nicht ausgeführt, sie
-bekommen feste Fake-Ergebnisse. Gemessen werden Prompt, Schemas und Modell,
-nicht Spracherkennung. Nach jeder Änderung daran von Hand fahren, nicht in der
-CI und nicht per Cron (Entscheidung in #111). Der Schlüssel kommt aus der
-Umgebung, nie in Repo oder Ausgabe:
+`scripts/werkzeugaufruf_probe.py` runs the role "Künstliche Intelligenz"
+(full prompt with topic list, `ALL_TOOL_SCHEMAS`, model of the role) against the
+realtime API with **text instead of audio**. A sentence goes in. You check which
+tool was called with which arguments, and whether the text says "noted"
+without a call. The tools are not run. They get fixed fake results. The script
+measures prompt, schemas and model, not speech recognition. After each change to
+these, run it by hand. Do not run it in CI and not by cron (decision in #111).
+The key comes from the environment, never in the repository or the output:
 
 ```bash
 set -a; . ~/Development/ki-telefon/.env; set +a
 uv run python scripts/werkzeugaufruf_probe.py --wiederholungen 3
-# --fall NAME (mehrfach), --ausfuehrlich (Aufrufe und Text je Lauf), --max-laeufe 100
+# --fall NAME (repeatable), --ausfuehrlich (calls and text per run), --max-laeufe 100
 ```
 
-Fälle mal Wiederholungen müssen höchstens `--max-laeufe` (Standard 100) ergeben,
-sonst bricht das Skript ab, ohne etwas zu senden. Bei 24 Fällen sind 3
-Wiederholungen 72 Läufe; für mehr Wiederholungen `--max-laeufe` ausdrücklich angeben.
+Cases times repetitions must be at most `--max-laeufe` (default 100). If not,
+the script stops and sends nothing. With 24 cases, 3 repetitions are 72 runs.
+For more repetitions, set `--max-laeufe` explicitly.
 
-Die Fälle stehen als Liste `FAELLE` im Skript. Ausgabe: Quote je Fall und je Zug,
-„Zusage ohne Aufruf“, Tokens und Laufzeit; keine Schwelle, Exit-Code nur bei
-technischen Fehlern. Ein Lauf kostet rund 10 000 Eingabe-Tokens je Antwort
-(der Prompt ist groß); das Konto-Limit von 200 000 Tokens/min fängt das Skript
-mit Wiederholung nach Pause ab.
+The cases are the list `FAELLE` in the script. Output: rate per case and per
+turn, "promise without call", tokens and run time. There is no threshold. The
+exit code shows only technical errors. One run costs about 10,000 input tokens
+per answer (the prompt is large). The script handles the account limit of
+200,000 tokens/min by waiting and repeating.
 
-**Mehrzug-Fälle (#116).** Ein Fall ist entweder ein Satz (String, wie bisher)
-oder eine Folge von `Zug(satz, erwartet, argument_enthaelt, ...)`. Zug 2 geht
-erst raus, wenn die Antwort auf Zug 1 samt Werkzeugaufrufen und Fake-Ergebnissen
-vollständig da ist, im selben Gespräch. Ausgewertet wird je Zug, die Fall-Quote
-zählt einen Lauf nur als richtig, wenn alle bewerteten Züge richtig sind. Die
-Tabelle zeigt unter jedem Mehrzug-Fall eine Zeile je Zug. Ein Zug mit
-`informativ=True` (Aufruf und Rückfrage sind beide zulässig) wird erfasst
-(„n× ohne Aufruf, Aufrufe: …“), steht aber in keiner Quote. `erwartet=None`
-heißt: es darf **kein** Werkzeug kommen (Zug 1 von `vergiss_nach_ja`). Ein
-technischer Fehler in einem Zug (z. B. Ratenlimit) bricht das Gespräch ab und
-zählt den ganzen Lauf als Fehler; das Ratenlimit wiederholt den ganzen Lauf.
-`--max-laeufe` und `--wiederholungen` zählen **Läufe (Gespräche)**, nicht Züge:
-5 Wiederholungen von `vergiss_nach_ja` sind 5 Läufe mit 10 Zügen. Mehrzug-Fälle
-sind `rueckruf_delegation` (Zug 1 informativ, Zug 2 erwartet `delegate_task`
-mit `deliver_via` callback) und `vergiss_nach_ja` (Zug 1 kein `vergiss`, Zug 2
-`vergiss` mit Thema Italien). Der Prompt wird ohne Freisprech-Teil gebaut
-(`freisprechen=False`), die Produktion übergibt `self._freisprechen`.
+**Multi-turn cases (#116).** A case is either one sentence (a string, as before)
+or a sequence of `Zug(satz, erwartet, argument_enthaelt, ...)`. Turn 2 goes out
+only when the answer to turn 1 is complete, with tool calls and fake results,
+in the same conversation. Each turn is scored. The rate of a case counts a run as
+correct only when all scored turns are correct. The table shows one row per
+turn under each multi-turn case. A turn with `informativ=True` (a call and a
+question are both allowed) is recorded ("n× without call, calls: …") but is in no
+rate. `erwartet=None` means: **no** tool may come (turn 1 of `vergiss_nach_ja`).
+A technical error in a turn (for example a rate limit) cancels the conversation
+and counts the whole run as an error. The rate limit repeats the whole run.
+`--max-laeufe` and `--wiederholungen` count **runs (conversations)**, not turns:
+5 repetitions of `vergiss_nach_ja` are 5 runs with 10 turns. The multi-turn cases
+are `rueckruf_delegation` (turn 1 informative, turn 2 expects `delegate_task`
+with `deliver_via` callback) and `vergiss_nach_ja` (turn 1 no `vergiss`, turn 2
+`vergiss` with topic Italien). The prompt is built without the hands-free part
+(`freisprechen=False`). Production passes `self._freisprechen`.
 
-## Klingel
+## Bell
 
-Original-Wecker über L298N-H-Brücke, gespeist aus einem MT3608-Step-up
-(~27 V) an den 5-V-Pins des Pi. Verkabelung und Messwerte:
+Original alarm clock bell through an L298N H-bridge, fed by an MT3608 step-up
+converter (~27 V) on the 5 V pins of the Pi. Wiring and measured values:
 `docs/stromversorgung.md`.
 
 ```bash
-KITELEFON_BELL_ENABLED=true    # Default; auf dem Mac nur Konsolen-Ausgabe
-KITELEFON_STARTUP_RING=true    # Default: beim Start einmal klingeln
+KITELEFON_BELL_ENABLED=true    # default; on the Mac only console output
+KITELEFON_STARTUP_RING=true    # default: ring once at start
 ```
 
-### Auto-Anruf
+### Auto call
 
-Nach N Sekunden Ruhe ruft die KI von selbst an — das Telefon klingelt, und
-beim Abheben startet eine zufällige Rolle (ohne Wählen). Die Session wird
-schon während des Klingelns vorgewärmt, damit das Mikrofon sofort frei ist.
+After N seconds of quiet, the AI calls by itself. The phone rings, and when you
+lift the handset, a random role starts (without dialing). The session is
+pre-warmed while the phone rings, so the microphone is free at once.
 
 ```bash
-KITELEFON_AUTOCALL_DELAY_S=30    # 0 = aus (Default)
+KITELEFON_AUTOCALL_DELAY_S=30    # 0 = off (default)
 KITELEFON_AUTOCALL_MAX_RINGS=5
 ```
 
-## Herunterfahren per Wählscheibe
+## Shut down with the dial
 
-Sitzt der Pi im Gehäuse, gibt es keine Tastatur mehr. Mit aktivierter Option
-fährt **die Ziffer 0** ihn sauber herunter: Abschaltton (drei absteigende
-Töne), dann eine Gnadenfrist — **Auflegen bricht ab**.
+When the Pi sits in the housing, there is no keyboard. With the option
+switched on, **digit 0** shuts it down cleanly: a shutdown tone (three falling
+tones), then a grace period. **Hanging up cancels it.**
 
 ```bash
-KITELEFON_SHUTDOWN_DIGIT_ENABLED=true    # Default: false
+KITELEFON_SHUTDOWN_DIGIT_ENABLED=true    # default: false
 KITELEFON_SHUTDOWN_GRACE_S=5
 KITELEFON_SHUTDOWN_COMMAND="sudo shutdown -h now"
 ```
 
-Die 0 ist auf der Wählscheibe der längste Zug, wird also kaum versehentlich
-getroffen; die Gnadenfrist ist die zweite Sicherung.
+On the dial, the 0 is the longest turn, so it is hard to hit by accident. The
+grace period is the second safeguard.
 
-**Passwortloses sudo einrichten** — sonst wartet `shutdown` auf eine
-Passworteingabe, die es am Telefon nicht gibt, und es passiert scheinbar
-nichts (das Log sagt es dann immerhin):
+**Set up passwordless sudo.** Otherwise `shutdown` waits for a password that
+nobody can enter on the phone, and nothing seems to happen (at least the log says so):
 
 ```bash
 echo "$USER ALL=(root) NOPASSWD: /sbin/shutdown" | sudo tee /etc/sudoers.d/kitelefon-shutdown
 sudo chmod 440 /etc/sudoers.d/kitelefon-shutdown
 ```
 
-**Wieder einschalten geht nur über die Stromzufuhr** — ein heruntergefahrener
-Pi lässt sich nicht per Wählscheibe wecken. Fürs Umstellen des Telefons ist
-genau das der richtige Ablauf.
+**You can switch it on again only through the power supply.** A Pi that is shut
+down cannot be woken with the dial. When you move the phone, this is exactly the
+right procedure.
 
-Der sichere Rückweg bleibt immer:
+The safe way back always works:
 
 ```bash
 ssh kitelefon.local 'sudo shutdown -h now'
 ```
 
-Default ist **aus** — ein Telefon, das unerwartet von selbst klingelt, will
-man bewusst einschalten.
+The default is **off**. Turn it on only when you want a phone that can shut
+itself down.
 
 ## Autostart (systemd)
 
-Im geschlossenen Gehäuse muss das Telefon nach jedem Stromausfall von selbst
-hochkommen. Unit-Datei: `deploy/kitelefon.service`.
+In the closed housing, the phone must come up by itself after every power
+failure. Unit file: `deploy/kitelefon.service`.
 
 ```bash
 sudo cp ~/telefon-ai/deploy/kitelefon.service /etc/systemd/system/
@@ -439,325 +507,359 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now kitelefon
 ```
 
-Bedienung:
+Operation:
 
 ```bash
 systemctl status kitelefon
-journalctl -u kitelefon -f          # Live-Log
-sudo systemctl restart kitelefon    # nach git pull
-sudo systemctl stop kitelefon       # zum Debuggen von Hand
+journalctl -u kitelefon -f          # live log
+sudo systemctl restart kitelefon    # after git pull
+sudo systemctl stop kitelefon       # to debug by hand
 ```
 
-Drei Details in der Unit, die man beim Nachbauen leicht übersieht:
+Three details in the unit that are easy to miss when you build your own:
 
-- **Voller Pfad zu `uv`.** systemd hat nicht den PATH der Login-Shell,
-  `ExecStart=uv …` scheitert mit „No such file or directory".
-- **`KillSignal=SIGINT`.** `__main__.py` fängt `KeyboardInterrupt` ab und
-  räumt in seinen `finally`-Blöcken auf — vor allem `bell.close()`. Bei
-  SIGTERM stirbt Python sofort, und die Klingelspule könnte unter ~27 V
-  bestromt stehenbleiben.
-- **`StartLimitIntervalSec=0` — und zwar in `[Unit]`.** Die USB-Soundkarte ist beim Boot ein paar
-  Sekunden später da als der Dienst; der erste Start darf scheitern. Ohne
-  diese Zeile gibt systemd nach fünf Versuchen endgültig auf — und im
-  Wohnzimmer sitzt niemand, der `systemctl reset-failed` tippt. In
-  `[Service]` wird der Schlüssel kommentarlos ignoriert (nur eine Zeile im
-  Journal) — der Dienst läuft dann scheinbar richtig, ohne die Absicherung.
+- **Full path to `uv`.** systemd does not have the PATH of the login shell.
+  `ExecStart=uv …` fails with "No such file or directory".
+- **`KillSignal=SIGINT`.** `__main__.py` catches `KeyboardInterrupt` and
+  cleans up in its `finally` blocks, above all `bell.close()`. With SIGTERM,
+  Python dies at once, and the bell coil could stay energized at ~27 V.
+- **`StartLimitIntervalSec=0`, and it must be in `[Unit]`.** At boot, the USB
+  sound card appears a few seconds later than the service. The first start may
+  fail. Without this line, systemd gives up for good after five tries, and
+  nobody in the living room types `systemctl reset-failed`. In `[Service]`,
+  systemd ignores the key and only writes one line in the journal. The service
+  then seems to run correctly, without the safeguard.
 
-Läuft der Dienst, ist **kein** manuelles `uv run` mehr nötig — beides
-gleichzeitig streiten sich um Soundkarte und GPIO-Pins.
+When the service runs, a manual `uv run` is **not** needed any more. If both run
+at the same time, they fight for the sound card and the GPIO pins.
 
-Logs in eine Datei tailbar:
+Log to a file you can tail:
 
 ```bash
 KITELEFON_LOG_LEVEL=DEBUG uv run kitelefon
 tail -f kitelefon.log
 ```
 
-### Detaillierte Doku
+### Detailed documentation
 
-- **`docs/pi-inbetriebnahme.md`** — Chronik der Pi-Inbetriebnahme inkl.
-  Lessons Learned (Kohlemikrofon, kalte Lötstelle, falsche GU-Pads,
-  Prellen, Plattform-Factory-Bug).
-- **`docs/verkabelung.md`** — Pinbelegung, Klemmen-Legende FeTAp 611-2,
-  Hörer-Anlöten, Klingel über H-Brücke.
+The files are in German.
 
-## Fernzugriff (Tailscale)
+- **`docs/pi-inbetriebnahme.md`**: chronicle of the Pi commissioning with
+  lessons learned (carbon microphone, cold solder joint, wrong GU pads,
+  contact bounce, platform factory bug).
+- **`docs/verkabelung.md`**: pin assignment, terminal legend FeTAp 611-2,
+  soldering the handset, bell through the H-bridge.
 
-Damit der Pi auch ausser Haus erreichbar ist — `kitelefon.local` geht nur
-im selben Netz:
+## Remote access (Tailscale)
+
+So that the Pi is reachable away from home too. `kitelefon.local` works only
+in the same network:
 
 ```bash
-# einmalig auf dem Pi:
+# once on the Pi:
 curl -fsSL https://tailscale.com/install.sh | sudo sh
 sudo tailscale up --hostname=kitelefon
-# gibt eine URL aus, im Browser mit dem Tailscale-Konto bestaetigen
+# prints a URL; confirm it in the browser with the Tailscale account
 ```
 
-Danach vom Mac aus `ssh kitelefon` (Eintrag in `~/.ssh/config` mit
-`HostName kitelefon.<tailnet>.ts.net`). Der Dienst startet von selbst
-mit, das erledigt das Installationsskript.
+After that, use `ssh kitelefon` from the Mac (entry in `~/.ssh/config` with
+`HostName kitelefon.<tailnet>.ts.net`). The service starts along with the
+system. The install script takes care of this.
 
-**Tailscale ersetzt kein Netz.** Es baut nur den Tunnel darueber — der Pi
-braucht am fremden Ort weiterhin Internet, also entweder das dortige WLAN
-oder den Handy-Hotspot (siehe naechster Abschnitt).
+**Tailscale does not replace a network.** It only builds the tunnel on top. At
+a foreign place, the Pi still needs internet: the Wi-Fi there or the phone hotspot
+(see next section).
 
-### Neues WLAN unterwegs eintragen
+### Add a new Wi-Fi on the road
 
-Vor Ort, wenn kein bekanntes Netz da ist — Henne-und-Ei: ohne Netz kein
-Tailscale, also muss das direkt am Pi passieren:
+On site, when no known network is there, you have a chicken-and-egg problem:
+without a network there is no Tailscale. So it must happen directly on the Pi:
 
 ```bash
-sudo nmcli dev wifi connect "<SSID>" password "<Passwort>"
+sudo nmcli dev wifi connect "<SSID>" password "<password>"
 ```
 
-## Telefon mitnehmen (zweites WLAN)
+## Take the phone along (second Wi-Fi)
 
-Für Vorführungen ausser Haus lernt der Pi ein zweites WLAN — z.B. den
-Hotspot des Handys. NetworkManager nimmt einfach das Netz, das er gerade
-findet; `autoconnect-priority` entscheidet nur, wenn beide da sind.
+For demonstrations away from home, the Pi learns a second Wi-Fi, for example the
+hotspot of a phone. NetworkManager simply takes the network it finds at that
+moment. `autoconnect-priority` decides only when both are there.
 
 ```bash
-# Passwort nicht abtippen — sofern es dasselbe ist, holt der Befehl es
-# selbst aus dem bestehenden Profil (lesen darf das nur root).
-PSK=$(sudo nmcli -s -g 802-11-wireless-security.psk con show "<Heim-WLAN>") \
-&& sudo nmcli con add type wifi con-name "<Hotspot>" ifname wlan0 ssid "<Hotspot>" \
+# Do not type the password. If it is the same, the command fetches it
+# itself from the existing profile (only root may read it).
+PSK=$(sudo nmcli -s -g 802-11-wireless-security.psk con show "<home Wi-Fi>") \
+&& sudo nmcli con add type wifi con-name "<hotspot>" ifname wlan0 ssid "<hotspot>" \
      wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$PSK" \
      connection.autoconnect yes connection.autoconnect-priority 5 \
-&& sudo nmcli con modify "<Heim-WLAN>" connection.autoconnect-priority 10
+&& sudo nmcli con modify "<home Wi-Fi>" connection.autoconnect-priority 10
 ```
 
-Am iPhone muss **„Für andere zugänglich"** an sein (sonst wird gar keine
-SSID gesendet) und **„Kompatibilität maximieren"** ebenfalls — dann funkt
-der Hotspot auf 2,4 GHz statt 5 GHz, was durchs Bakelit-Gehäuse deutlich
-besser durchkommt.
+On the iPhone, **"Allow Others to Join"** must be on (otherwise no SSID is
+sent at all), and so must **"Maximize Compatibility"**. Then the hotspot uses
+2.4 GHz and not 5 GHz. This goes through the Bakelite housing much better.
 
-**Reihenfolge am Vorführort:** erst Hotspot einschalten, dann den Pi
-einstecken. Der systemd-Service wartet auf `network-online.target`.
+**Order at the demo place:** switch the hotspot on first, then plug in the Pi.
+The systemd service waits for `network-online.target`.
 
-### Stolperstein: `nmcli dev wifi list` lügt ohne root
+### Pitfall: `nmcli dev wifi list` lies without root
 
-Als normaler Nutzer liefert die Liste nur den Zwischenspeicher — ein
-frisch eingeschalteter Hotspot fehlt darin und sieht aus, als würde er
-nicht funken. Das erzwungene Neu-Scannen wehrt polkit mit
-`not authorized` ab. Für eine belastbare Aussage immer:
+As a normal user, the list shows only the cache. A hotspot that you just
+switched on is missing and looks as if it does not transmit. polkit refuses the
+forced rescan with `not authorized`. For a reliable result, always use:
 
 ```bash
 sudo nmcli dev wifi rescan; sleep 10; nmcli -f SSID,SIGNAL,FREQ dev wifi list
 ```
 
-Dasselbe gilt für `nmcli con up`: über eine nicht-interaktive SSH-Sitzung
-scheitert es an `Not authorized to control networking`.
+The same applies to `nmcli con up`: over a non-interactive SSH session, it
+fails with `Not authorized to control networking`.
 
-## Gedächtnis pro Rolle
+## Memory per role
 
 ```bash
 KITELEFON_ROLE_MEMORY=true uv run kitelefon
 ```
 
-Jede Figur ist ein eigener Bekannter: **was Hein weiß, weiß Marlene
-nicht.** Das ist Absicht, keine Bequemlichkeit — eine gemeinsame Ablage
-wäre nützlicher, würde aber die Fiktion zerstören.
+Each character is a separate acquaintance: **what Hein knows, Marlene does not
+know.** This is on purpose and not for convenience. A shared store would be more
+useful but would destroy the fiction.
 
-Zwei Haltbarkeiten:
+There are two lifetimes:
 
-- **Fakten** (Vorlieben, ein paar Personendaten) bleiben, höchstens acht
-  pro Rolle. Sie sind der Grund, warum sich ein Wiedersehen wie eines
-  anfühlt.
-- **Das letzte Gespräch** verfällt nach 14 Tagen. Wer sich nach einem
-  Monat an ein beiläufiges Detail erinnert, wirkt nicht vertraut, sondern
-  unheimlich.
+- **Facts** (preferences, a few personal data) stay, at most eight per role.
+  They are the reason why a reunion feels like one.
+- **The last conversation** expires after 14 days. A person who remembers a
+  casual detail after a month does not seem familiar but uncanny.
 
-Nach dem Auflegen destilliert Claude aus dem Transkript beides und legt
-es in `tasks.db` (Tabelle `role_memory`) ab. Beim nächsten Anruf steht es
-als eigener Abschnitt im System-Prompt, mit der ausdrücklichen Auflage,
-es beiläufig zu nutzen und **nicht aufzuzählen**.
+After the call, Claude distills both from the transcript and stores them in
+`tasks.db` (table `role_memory`). At the next call, they are in the system
+prompt as their own section. The prompt tells the character to use them in
+passing and **not to list them**.
 
-Die Obergrenzen sind knapp: das Gedächtnis wandert in den System-Prompt,
-und ein aufgeblähter Prompt verwässert genau die Verhaltensregeln
-(Antwortlänge, eine Frage pro Antwort, Dialekt-Zurückhaltung).
+The upper limits are tight. The memory goes into the system prompt, and a bloated
+prompt weakens exactly the behavior rules (answer length, one question per
+answer, restraint with dialect).
 
-Default ist `false`, weil es nach jedem Anruf einen Claude-Aufruf kostet.
+The default is `false`, because it costs one Claude call after each call.
 
-## Demo-Mitschnitt
+## Demo recording
 
-Optionaler WAV-Mitschnitt der KI-Antwort jedes Gesprächs (nicht der
-Anrufer-Seite):
+Optional WAV recording of the AI's answer in each conversation (not the
+caller's side):
 
 ```bash
 KITELEFON_RECORD_CALLS=true uv run kitelefon
-# → recordings/YYYYMMDD_HHMMSS_<Rolle>.wav (24 kHz mono PCM16)
+# → recordings/YYYYMMDD_HHMMSS_<role>.wav (24 kHz mono PCM16)
 ```
 
-Default ist `false`. Praktisch für Familien-Videos: Handy filmt das Telefon,
-WAV wird parallel mitgeschnitten und später in den Schnitt drübergelegt.
+The default is `false`. Useful for family videos: a phone films the telephone,
+the WAV is recorded at the same time, and you lay it over the cut later.
 
-## Französischkurs (Ziffer 3)
+## French course (digit 3)
 
-Ziffer 3 der Wählscheibe startet eine Gesprächs-Session mit **Camille**,
-dem Französisch-Sprachkurs-Assistenten. Der Assistent nutzt das Paket
-`sprachkurs` als **Git-Abhängigkeit auf festem Commit** und verwaltet
-Fortschritt, Grammatik und Auswertungen in einer eigenen Datenbank.
+Digit 3 of the dial starts a conversation session with **Camille**, the
+French language course assistant. The assistant uses the package `sprachkurs`
+as a **git dependency at a fixed commit**. It keeps progress, grammar and
+evaluations in its own database. The package is in a private repository. See
+"For readers outside this household".
 
-Die Eröffnung der Figur löst der CallManager erst bei `in_call` aus
-(`session.begruessen()`) — vorher lief sie ins Freizeichen und wurde vom
-ersten Barge-in abgeräumt. Werkzeuge in `STILLE_WERKZEUGE` (`note_error`)
-stoßen nach ihrem Ergebnis keine Antwort an; sprechende Werkzeuge
-(`get_weather`, `get_news_fr`) behalten den Nachhol-Mechanismus. Beim
-Start eines Sprachkurs-Anrufs werden Wetter (Rennes) und News vorab in
-einen Vorrat geholt (30 min bzw. 2 h gültig); die Tool-Aufrufe im
-Gespräch antworten dann aus dem Speicher, Fehler werden nie gecacht.
+The CallManager triggers the opening line of the character only at `in_call`
+(`session.begruessen()`). Before that, it ran into the ringback tone and the
+first barge-in removed it. Tools in `STILLE_WERKZEUGE` (`note_error`) do not
+trigger an answer after their result. Speaking tools (`get_weather`,
+`get_news_fr`) keep the catch-up mechanism. When a language course call starts,
+the phone fetches weather (Rennes) and news into a stock in advance (valid for
+30 min and 2 h). The tool calls in the conversation then answer from memory.
+Errors are never cached.
 
-Ein Mikro-Wachhund läuft bei jedem Anruf mit: bleibt der Frame-Nachschub
-des Input-Streams länger als `MIC_TOT_S` aus (der Stream liefert auch bei
-Stille kontinuierlich — nichts heißt tot), wird er bis zu zweimal neu
-geöffnet; PortAudio-Statuswechsel landen jetzt im Log. Schweigt die Lernende im
-Sprachkurs länger als 15 s, fragt Camille bis zu zweimal freundlich nach
-(„Tu es toujours là ?"), danach wird das Schweigen akzeptiert. Die
-Transkriptions-Spur läuft auf `gpt-transcribe` (Whisper-1
-halluzinierte englische Sätze ins Protokoll); bewusst ohne
-Französisch-Pin, weil Deutsch auf niedrigen Levels erlaubt ist. Seit dem 06.09. prüft er zusätzlich den **Inhalt**: Ein Gerät kann im Takt Frames liefern, in denen nur Nullen stehen — für die Anruferin ist das dasselbe wie ein toter Stream (Sitzung 11). Bleibt das Signal länger als `MIC_STILL_S` aus, wird ebenso neu geöffnet. Die Schwelle `SIGNAL_SCHWELLE` liegt bewusst sehr niedrig: Sie trennt ein totes Gerät von einem stillen Raum, nicht Sprechen von Nachdenken.
+A microphone watchdog runs in every call. When the frame supply of the input
+stream stops for longer than `MIC_TOT_S`, the stream is reopened, up to two
+times. The stream delivers continuously, also in silence, so no frames means dead.
+PortAudio status changes now go to the log. When the learner is silent for
+longer than 15 s in the language course, Camille asks up to two times in a friendly
+way ("Tu es toujours là ?"). After that, the silence is accepted. The transcription
+track runs on `gpt-transcribe` (Whisper-1 hallucinated English sentences into the
+log). It is deliberately not pinned to French, because German is allowed on low
+levels. Since 06.09., the watchdog also checks the **content**: a device can deliver
+frames on time that contain only zeros. For the caller, this is the same as a dead
+stream (session 11). When the signal stays absent for longer than `MIC_STILL_S`,
+the stream is reopened in the same way. The threshold `SIGNAL_SCHWELLE` is
+deliberately very low. It separates a dead device from a quiet room, not speaking
+from thinking.
 
-### Voraussetzungen
+### Prerequisites
 
-- **`SPRACHKURS_DATABASE_URL`:** in `.env` eintragen (z.B.
-  `postgresql://...`). Die Datenbank ist eine separate, von Camille
-  verwaltete Instanz.
-- **Einmalig bootstrap:** Bevor die erste Session läuft:
+- **`SPRACHKURS_DATABASE_URL`:** enter it in `.env` (for example
+  `postgresql://...`). The database is a separate instance that Camille manages.
+- **Bootstrap once:** before the first session runs:
   ```bash
-  uv run sprachkurs-bootstrap   # im telefon-ai-Verzeichnis; kommt mit sprachkurs
+  uv run sprachkurs-bootstrap   # in the telefon-ai directory; comes with sprachkurs
   ```
-  Das Skript initialisiert die Tabellen gegen die produktive DB.
+  The script initializes the tables in the production DB.
 
-### Feature-Flag `KITELEFON_SPRACHKURS_ENQUEUE` und Spool
+### Feature flag `KITELEFON_SPRACHKURS_ENQUEUE` and spool
 
-Jede Sitzung landet normal in **Postgres** (der sprachkurs-DB, siehe
-`SPRACHKURS_DATABASE_URL` oben) — Lernstand, notierte Fehler, Transkript.
-Der Spool-Ordner (`sprachkurs_spool/`) ist **nur der Fehlerpfad**: schlägt
-der DB-Zugriff beim Abschluss fehl (kein Netz, Postgres nicht erreichbar),
-schreibt `sprachkurs_call.py` stattdessen eine JSON-Datei dorthin — beim
-Scheitern einer einzelnen `note_error`-Schreibung landen dort auch nur die
-noch nicht geschriebenen Fehler, nicht die ganze Sitzung erneut. Eine
-Logzeile markiert das jeweils (`log.exception` beim DB-Fehler, `log.info`
-beim Abschluss inkl. Spool-Pfad). Ein Replay dieser Spool-Dateien ist
-**Plan 3**, noch nicht gebaut — bis dahin sammeln sie sich im Ordner.
+Each session normally goes to **Postgres** (the sprachkurs DB, see
+`SPRACHKURS_DATABASE_URL` above): learning state, noted errors, transcript.
+The spool folder (`sprachkurs_spool/`) is **only the error path**. When the DB
+access fails at the end of a session (no network, Postgres not reachable),
+`sprachkurs_call.py` writes a JSON file there instead. When a single `note_error`
+write fails, only the errors that are not yet written land there, not the whole
+session again. A log line marks each case (`log.exception` on the DB error,
+`log.info` at the end, with the spool path). A replay of these spool files is
+**Plan 3** and is not built yet. Until then they collect in the folder.
 
-- **`KITELEFON_SPRACHKURS_ENQUEUE`** (Default: `false`) betrifft nur die
-  **Auswertungs-Aufgabe** nach der Sitzung (Mail an die Lernende mit einer
-  Zusammenfassung), nicht die Sitzung selbst. Ist `false`, wird diese
-  Aufgabe gar nicht erst angelegt. Erst wenn **Plan 3** (heim-agent:
-  `konsument`-Spalte, Remote-Auswertungs-Routine) aktiv ist, wird das Flag
-  auf `true` gesetzt — dann geht die Auswertungs-Aufgabe an die
-  Remote-Queue (oder lokal in `tasks.db`, falls die gerade nicht
-  erreichbar ist).
+- **`KITELEFON_SPRACHKURS_ENQUEUE`** (default: `false`) concerns only the
+  **evaluation task** after the session (a mail to the learner with a summary),
+  not the session itself. When it is `false`, this task is not created at all.
+  Only when **Plan 3** (heim-agent: `konsument` column, remote evaluation
+  routine) is active, the flag is set to `true`. Then the evaluation task goes to
+  the remote queue (or locally to `tasks.db` when the remote queue is not
+  reachable).
 
-### Kontext-Schnappschuss (Offline-Netz)
+### Context snapshot (offline net)
 
-Schnappschuss und Fehlerton gehören **zu telefon-ai**, nicht zum
-sprachkurs-Paket: `sprachkurs_call.py` schreibt nach jedem erfolgreichen
-Sitzungsstart die Datei `sprachkurs_kontext.txt` im Telefon-Verzeichnis neu
-(Lernfortschritts-Metadaten aus Postgres). Ist beim nächsten Anruf weder
-die Datenbankverbindung noch eine der drei Startabfragen erreichbar, liest
-`start_sprachkurs_call()` stattdessen diesen Schnappschuss und startet
-**offline**: kein `session_id`, keine Fehler-Persistierung während des
-Gesprächs (nur im Speicher gepuffert), beim Auflegen geht alles in den
-Spool. Existiert auch kein Schnappschuss, bricht der Anruf mit
-`SprachkursNichtVerfuegbar` ab — statt einer stillen Leitung spielt das
-Telefon interimsweise einen Fehlerton (`pcm16_shutdown_tone`, wiederverwendet
-aus dem Herunterfahr-Signal); eine gesprochene Fehleransage ist noch offen
-(Spec §7.6).
+Snapshot and error tone belong **to telefon-ai**, not to the sprachkurs
+package. After each successful session start, `sprachkurs_call.py` rewrites the
+file `sprachkurs_kontext.txt` in the phone directory (learning progress metadata
+from Postgres). At the next call, the database connection or one of the three start
+queries can be unreachable. Then `start_sprachkurs_call()` reads this snapshot
+and starts **offline**. There is no `session_id` and no error persistence during
+the conversation (errors are only buffered in memory). When the caller hangs up,
+everything goes to the spool. When no snapshot exists either, the call ends with
+`SprachkursNichtVerfuegbar`. Instead of a silent line, the phone plays an error
+tone for now (`pcm16_shutdown_tone`, reused from the shutdown signal). A spoken
+error announcement is still open (spec §7.6).
 
-### Modell wechseln
+### Change the model
 
-Das Realtime-Modell nur für Camille ist über **`KITELEFON_SPRACHKURS_MODEL`**
-getrennt einstellbar (Default: `gpt-realtime-2.1-mini`). Alle anderen Rollen
-nutzen `KITELEFON_OPENAI_MODEL` (Default: `gpt-realtime-2.1`).
+The realtime model for Camille only can be set separately with
+**`KITELEFON_SPRACHKURS_MODEL`** (default: `gpt-realtime-2.1-mini`). All other
+roles use `KITELEFON_OPENAI_MODEL` (default: `gpt-realtime-2.1`).
 
-### Deploy auf den Pi
+### Deploy to the Pi
 
-Der Pi zieht den Code direkt von GitHub. `sprachkurs` ist eine
-Git-Abhängigkeit auf festem Commit (`rev` in `pyproject.toml`); `uv sync`
-holt genau diesen Stand, ein Nachbar-Checkout ist nicht nötig.
+The Pi pulls the code directly from GitHub. `sprachkurs` is a git dependency at
+a fixed commit (`rev` in `pyproject.toml`). `uv sync` fetches exactly this state.
+A neighbor checkout is not needed.
 
-Einmalig (Git-Zugriff auf das private sprachkurs plus Datenbank-Zugang):
+Once (git access to the private sprachkurs plus database access):
 
 ```bash
 ssh kitelefon.local
 git config --global url."git@github.com:dragondiver/".insteadOf "https://github.com/dragondiver/"
-echo 'SPRACHKURS_DATABASE_URL=…' >> ~/telefon-ai/.env  # Wert wie auf dem Mac
+echo 'SPRACHKURS_DATABASE_URL=…' >> ~/telefon-ai/.env  # value as on the Mac
 ```
 
-Dieselbe `insteadOf`-Zeile braucht jeder Mac, auf dem `uv sync` läuft: uv
-holt sprachkurs über die https-URL, die Zeile lenkt sie auf den SSH-Key um.
+Every Mac that runs `uv sync` needs the same `insteadOf` line. uv fetches
+sprachkurs through the https URL, and the line redirects it to the SSH key.
 
-### sprachkurs anheben
+### Raise sprachkurs
 
-Eine neue Camille (Prompt, Kanon, Lernzustand) erreicht das Telefon erst,
-wenn telefon-ai den neuen Commit einträgt:
+A new Camille (prompt, canon, learning state) reaches the phone only when
+telefon-ai enters the new commit:
 
 ```bash
 git -C ../sprachkurs fetch && git -C ../sprachkurs rev-parse origin/main
-# den Hash als rev in pyproject.toml [tool.uv.sources] eintragen, dann:
+# enter the hash as rev in pyproject.toml [tool.uv.sources], then:
 uv lock && uv run --extra dev python -m pytest -q
 ```
 
-Als PR in telefon-ai, danach `ZIEL=<host> deploy/push.sh`. Wer an beiden Repos zugleich
-arbeitet, bindet den lokalen Stand vorübergehend editierbar ein —
-`uv pip install -e ../sprachkurs`, danach `uv run --no-sync …` — und
-committet das nicht.
+Do it as a PR in telefon-ai, then `ZIEL=<host> deploy/push.sh`. When you work on
+both repositories at the same time, link the local state as editable for a while
+(`uv pip install -e ../sprachkurs`, then `uv run --no-sync …`) and do not commit
+that.
 
-Jedes Update:
+Each update:
 
 ```bash
 ssh -t kitelefon.local 'bash -lc "cd ~/telefon-ai && git pull && uv sync --extra pi && \
   sudo systemctl restart kitelefon && systemctl is-active kitelefon"'
 ```
 
-(`bash -lc`, weil eine nicht-interaktive SSH-Sitzung sonst `uv` nicht im
-PATH hat; `-t`, damit sudo nach dem Passwort fragen kann.)
+(`bash -lc`, because a non-interactive SSH session does not have `uv` in the
+PATH otherwise. `-t`, so that sudo can ask for the password.)
 
-`deploy/push.sh` macht genau das in einem Aufruf vom Mac aus — mit
-Sicherung: Hat telefon-ai auf dem Pi uncommittete Änderungen, bricht es
-ab, statt sie zu überschreiben. `KLINGELN=0 ZIEL=<host> deploy/push.sh`
-unterdrückt das Funktionsklingeln beim Neustart.
+`deploy/push.sh` does exactly this in one call from the Mac, with a safeguard:
+when telefon-ai on the Pi has uncommitted changes, it stops and does not
+overwrite them. `KLINGELN=0 ZIEL=<host> deploy/push.sh` suppresses the function
+ring at the restart.
 
-Kein rsync mehr: Ein gespiegelter Stand sieht auf dem Pi wie Dutzende
-uncommittete Änderungen aus und blockiert jedes spätere `git pull`.
-Ungepushte Zwischenstände testet man über einen gepushten Branch, den man
-auf dem Pi auscheckt.
+No rsync any more: a mirrored state looks like dozens of uncommitted changes on
+the Pi and blocks every later `git pull`. Test unpushed intermediate states
+through a pushed branch that you check out on the Pi.
 
 ## Tests
 
 ```bash
-uv run --extra dev python -m pytest -q            # Unit-Tests, schnell
-uv run --extra dev python -m pytest -q -m live    # echte OpenAI Realtime API (default-skipped)
-uv run --extra dev python -m pytest -q -m pi      # nur auf Pi-Hardware
+uv run --extra dev python -m pytest -q            # unit tests, fast
+uv run --extra dev python -m pytest -q -m live    # real OpenAI Realtime API (skipped by default)
+uv run --extra dev python -m pytest -q -m pi      # only on Pi hardware
 ```
 
-Immer über `uv run --extra dev python -m pytest` starten, nicht über ein bloßes
-`pytest`: Ein fremdes pytest im PATH (z. B. aus Homebrew) sammelt die Tests falsch ein.
+Always start with `uv run --extra dev python -m pytest`, not with a plain
+`pytest`. A foreign pytest in the PATH (for example from Homebrew) collects the
+tests wrongly.
 
-## Konventionen
+## Conventions
 
-- Sprache im Repo: **Deutsch** für UX-Strings, Doku, README. Identifier und
-  API-Begriffe in Englisch.
-- Keine Secrets im Repo: `.env` und `token_*.json` sind in `.gitignore`.
-- Hardware-abhängiger Code immer hinter einer Protocol-Schnittstelle, damit
-  am Mac voll entwickelt werden kann.
+- Language in the repository: **German** for UX strings, docs. Identifiers and
+  API terms in English. Exception: `README.md` is English and `README.de.md` is
+  German. A change to one goes into the other in the same pull request.
+- No secrets in the repository: `.env` and `token_*.json` are in `.gitignore`.
+- Hardware-dependent code always sits behind a protocol interface, so that
+  development can happen fully on the Mac.
 
-## Mac-Dev-Stolpersteine
+## Mac dev pitfalls
 
-Beide sind in `CLAUDE.md` ausführlich dokumentiert — wenn du beim ersten Test
-darüber stolperst:
+Both are documented in detail in `CLAUDE.md` (German). Read them when you trip
+over them in the first test:
 
-1. **Mikrofon-Berechtigung fürs Terminal.** Wenn die KI nichts hört obwohl
-   Frames rausgehen, hat macOS dem Terminal-Prozess den Mic-Zugriff
-   verweigert. Systemeinstellungen → Datenschutz → Mikrofon.
-2. **OPENAI_API_KEY in der Shell überschreibt `.env`.** `python-dotenv`
-   überschreibt per Default keine bestehenden Env-Vars. Wenn die Auth
-   trotzdem failt: `env | grep OPENAI_API_KEY` checken und ggf. `unset`.
+1. **Microphone permission for the terminal.** When the AI hears nothing
+   although frames go out, macOS has denied the terminal process the mic access.
+   System Settings → Privacy → Microphone.
+2. **OPENAI_API_KEY in the shell overrides `.env`.** `python-dotenv` does not
+   override existing environment variables by default. When auth still fails:
+   check `env | grep OPENAI_API_KEY` and `unset` it if needed.
 
-## Referenzen
+## References
 
-- Make-Magazin „KI-Telefon", Ausgabe 2/26, Dirk Wahl
-- Referenz-Fork lokal: `~/Development/refs/KITELEFON/KI-Telefon/`
-- Architektur-Details, Hardware-Pinbelegung, OpenAI-GA-Eventnamen: `CLAUDE.md`
+- Make magazine "KI-Telefon", issue 2/26, Dirk Wahl
+- Reference fork, local: `~/Development/refs/KITELEFON/KI-Telefon/`
+- Architecture details, hardware pin assignment, OpenAI GA event names: `CLAUDE.md`
+
+## Glossary of German terms in the code
+
+These German words occur as identifiers, file names, environment variables or in
+comments. The third column names one file where you find the term.
+
+| Term | Meaning | Where |
+| --- | --- | --- |
+| `rueckruf` | callback: a finished result that heim-agent sends to the phone. The phone rings and reads it out | `src/kitelefon/rueckruf.py` |
+| `werkzeugdienst` | tool service: the HTTP service that offers the phone's tools to other devices | `src/kitelefon/werkzeugdienst.py` |
+| `werkzeug`, `STILLE_WERKZEUGE` | tool; "silent tools" do not trigger an answer after their result | `src/kitelefon/realtime.py` |
+| `haushalt` | household: the memory that the whole household shares, sorted by topic | `src/kitelefon/haushalt.py` |
+| `gedaechtnis` | memory: what one character remembers from earlier calls | `src/kitelefon/memory.py` |
+| `merke`, `erinnere`, `vergiss` | remember, recall, forget: the three tools of the household memory | `src/kitelefon/tools.py` |
+| `vorrat`, `vorrat_leeren` | stock (prefetched weather and news); "empty the stock" clears this cache | `src/kitelefon/agents/weather.py` |
+| `zustellung`, `zustellweg` | delivery, delivery channel: how a result reaches the person (`deliver_via`) | `src/kitelefon/tasks.py` |
+| `zusteller` | deliverer: the part of heim-agent that sends results out | `src/kitelefon/tasks.py` |
+| `konsument` | consumer: a column in the task table that says which processor takes the task | `src/kitelefon/tasks.py` |
+| `freisprechen`, `hoerer_zurueck` | speak hands-free; back to the handset | `src/kitelefon/tools.py` |
+| `hoerer` | handset | `src/kitelefon/call_manager.py` |
+| `waehlscheibe` | rotary dial | `src/kitelefon/dialer/gpio.py` |
+| `klingel` | bell | `src/kitelefon/bell/` |
+| `figur`, `rolle` | character (the persona that talks) and role (the digit you dial) | `src/kitelefon/roles.py` |
+| `wachhund` | watchdog: checks that the microphone and the handset still work | `src/kitelefon/call_manager.py` |
+| `schnappschuss` | snapshot: the saved context for an offline start of the language course | `src/kitelefon/sprachkurs_call.py` |
+| `begruessen` | greet: start the opening line of the character | `src/kitelefon/realtime.py` |
+| `ansagen` | announcements: short prerecorded sounds (`.pcm`) | `src/kitelefon/ansagen.py` |
+| `geraet` | device: the Spotify speaker, `evoke` or `anlage` (sound system) | `src/kitelefon/agents/spotify.py` |
+| `wohnort` | place of residence, used for "weather here" | `src/kitelefon/config.py` |
+| `personen` | people: the short names of the household members who may get mail | `src/kitelefon/personen.py` |
+| `lernende` | learner: the person who takes the French course | `src/kitelefon/config.py` |
+| `auswertung` | evaluation: the summary mail after a language course session | `src/kitelefon/sprachkurs_call.py` |
+| `themenurteil` | topic judgement: asks Claude whether a new topic name belongs to an existing topic | `src/kitelefon/agents/themenurteil.py` |
+| `verleih` | lending: the rundfunk bridge lends the speech device to the phone | `src/kitelefon/netz_audio.py` |
+| `anrufzaehler` | call counter: counts calls per day and reports them to Home Assistant | `src/kitelefon/anrufzaehler.py` |
