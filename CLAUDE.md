@@ -19,7 +19,7 @@ Camille ersetzt die Berlinerin. Die gesamte Didaktik (Prompt, Kanon,
 Level-Regeln, Lernzustand) lebt im Schwester-Repo `sprachkurs`, eingebunden
 als **Git-Abhängigkeit auf festem Commit** (`rev` in `pyproject.toml`, seit
 telefon-ai#81). Neue sprachkurs-Stände kommen nur durch Anheben von `rev` an —
-siehe README, „sprachkurs anheben". Ein Nachbar-Checkout ist nicht nötig.
+siehe README.de.md, „sprachkurs anheben". Ein Nachbar-Checkout ist nicht nötig.
 Spec und Pläne: `sprachkurs/docs/superpowers/`. Eckpunkte im Code hier:
 
 - `sprachkurs_call.py` — Sitzungskontext, Offline-Schnappschuss, Spool
@@ -230,7 +230,9 @@ konfiguriert.
 
 ## Konventionen
 
-- Sprache im Code/Doku: Deutsch im Repo (UX-Strings, Doku, README).
+- Sprache im Code/Doku: Deutsch im Repo (UX-Strings, Doku). Ausnahme: `README.md` ist
+  Englisch, `README.de.md` ist Deutsch. Eine Änderung an der einen geht im selben PR in
+  die andere. Die übrigen Repo-Dokumente bleiben Deutsch.
   Identifier-Namen und API-Begriffe in Englisch.
 - Tests mit pytest. Hardware-abhängige Tests laufen nur mit `pi`-Marker.
 - Keine geheimen Daten ins Repo: `.env`-File für `OPENAI_API_KEY`.
