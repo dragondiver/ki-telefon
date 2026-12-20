@@ -17,8 +17,10 @@ microSD geflasht, `sudo apt update && sudo apt upgrade -y`, dann:
 - **uv** als Python-Toolchain (`curl -LsSf https://astral.sh/uv/install.sh | sh`).
 - SSH-Key generiert und in GitHub deponiert, Repo nach `~/telefon-ai/`
   geklont.
-- `uv sync --extra pi` für die Pi-spezifischen Dependencies (gpiozero +
-  lgpio).
+- `uv sync --extra pi --group sprachkurs` für die Pi-spezifischen
+  Dependencies (gpiozero + lgpio) und den Französischkurs. Ohne
+  `--group sprachkurs` fehlt Ziffer 3, und ein späteres `uv sync` ohne die
+  Gruppe entfernt das Paket wieder.
 
 ### Stolpersteine beim ersten `uv sync --extra pi`
 
@@ -316,7 +318,7 @@ frische OS neu — sonst bricht `list_audio.py` sofort ab
 sudo apt install -y libportaudio2
 ```
 
-(Beim ersten `uv sync --extra pi` wieder `swig liblgpio-dev` wie beim Pi 5.
+(Beim ersten `uv sync --extra pi --group sprachkurs` wieder `swig liblgpio-dev` wie beim Pi 5.
 `uv` selbst ist auf dem frischen OS auch noch nicht da → Installer-Skript.)
 
 ### GPIO-Orientierung am CM5-NANO-B per Multimeter bestimmt

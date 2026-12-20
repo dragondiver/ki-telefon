@@ -16,8 +16,12 @@ Inspiriert vom Make-Magazin-Projekt „KI-Telefon" (Ausgabe 2/26), aber
 eigenständig implementiert und auf einen agentischen Pfad ausgebaut.
 
 Eine Einschränkung vorab: Der Französischkurs (Rolle 3) kommt aus dem Paket
-`sprachkurs`, das in einem privaten Repository liegt und in `pyproject.toml`
-als feste Abhängigkeit steht. Ohne Lesezugriff darauf schlägt `uv sync` fehl.
+`sprachkurs` in einem privaten Repository. Es ist optional. Ohne das Paket
+funktionieren Installation und Tests, nur Camille auf der Ziffer 3 fehlt; dann
+verhält sich die 3 wie eine Ziffer ohne Figur, und der Start schreibt eine
+Warnung ins Log. Das Paket liegt in der Dependency-Group `sprachkurs`. Mit
+Lesezugriff: `uv sync --extra dev --group sprachkurs`. Ein späteres `uv sync`
+ohne die Gruppe entfernt es wieder. `uv run` entfernt es nicht.
 
 ```
 ┌──────────────┐    PCM16 24kHz    ┌─────────────────────────┐
@@ -261,23 +265,28 @@ nicht an — von Elektra aus ergeben sie keinen Sinn.
 ## Setup
 
 ```bash
-python3.11 -m venv .venv
-source .venv/bin/activate
-pip install -e ".[dev]"
+git clone https://github.com/dragondiver/ki-telefon.git
+cd ki-telefon
+uv sync --extra dev
 cp .env.example .env
 # Mindestens OPENAI_API_KEY eintragen.
 # Optional: ANTHROPIC_API_KEY (Rezepte), SPOTIFY_* + token_*.json (Musik),
 #           KITELEFON_MISE_EN_PLACE_SECRET (Einkaufsliste/Rezepte).
 
 # Spotify einmalig pro Konto (öffnet Browser):
-python scripts/spotify_auth.py --account <name>
+uv run python scripts/spotify_auth.py --account <name>
 ```
 
 Starten:
 
 ```bash
-python -m kitelefon
+uv run python -m kitelefon
 ```
+
+`python3.11 -m venv .venv && .venv/bin/pip install -e ".[dev]"` geht ebenfalls.
+
+Mit Lesezugriff auf das private Repository `sprachkurs` kommt der
+Französischkurs (Ziffer 3) dazu: `uv sync --extra dev --group sprachkurs`.
 
 **Tasten (Mac-Dev):**
 
@@ -299,6 +308,7 @@ gemacht — `docs/pi-inbetriebnahme.md` §10/§11.)
 # auf dem Pi:
 sudo apt install -y libportaudio2   # System-Lib für sounddevice (nicht im uv-Lock)
 uv sync --extra pi                  # gpiozero + lgpio
+# mit Zugriff auf sprachkurs: uv sync --extra pi --group sprachkurs
 python scripts/list_audio.py        # prüfen: USB-Karte + default-Gerät sichtbar
 ```
 
@@ -597,8 +607,9 @@ WAV wird parallel mitgeschnitten und später in den Schnitt drübergelegt.
 
 Ziffer 3 der Wählscheibe startet eine Gesprächs-Session mit **Camille**,
 dem Französisch-Sprachkurs-Assistenten. Der Assistent nutzt das Paket
-`sprachkurs` als **Git-Abhängigkeit auf festem Commit** und verwaltet
-Fortschritt, Grammatik und Auswertungen in einer eigenen Datenbank.
+`sprachkurs` als **Git-Abhängigkeit auf festem Commit** (optional, in der
+Dependency-Group `sprachkurs`) und verwaltet Fortschritt, Grammatik und
+Auswertungen in einer eigenen Datenbank.
 
 Die Eröffnung der Figur löst der CallManager erst bei `in_call` aus
 (`session.begruessen()`) — vorher lief sie ins Freizeichen und wurde vom
@@ -677,8 +688,10 @@ nutzen `KITELEFON_OPENAI_MODEL` (Default: `gpt-realtime-2.1`).
 ### Deploy auf den Pi
 
 Der Pi zieht den Code direkt von GitHub. `sprachkurs` ist eine
-Git-Abhängigkeit auf festem Commit (`rev` in `pyproject.toml`); `uv sync`
-holt genau diesen Stand, ein Nachbar-Checkout ist nicht nötig.
+Git-Abhängigkeit auf festem Commit (`rev` in `pyproject.toml`) in der
+Dependency-Group `sprachkurs`; `uv sync --extra pi --group sprachkurs` holt
+genau diesen Stand, ein Nachbar-Checkout ist nicht nötig. Ohne die Gruppe
+läuft das Telefon ohne Ziffer 3, und ein `uv sync` entfernt das Paket wieder.
 
 Einmalig (Git-Zugriff auf das private sprachkurs plus Datenbank-Zugang):
 
@@ -688,7 +701,7 @@ git config --global url."git@github.com:dragondiver/".insteadOf "https://github.
 echo 'SPRACHKURS_DATABASE_URL=…' >> ~/telefon-ai/.env  # Wert wie auf dem Mac
 ```
 
-Dieselbe `insteadOf`-Zeile braucht jeder Mac, auf dem `uv sync` läuft: uv
+Dieselbe `insteadOf`-Zeile braucht jeder Mac, auf dem `uv sync --group sprachkurs` läuft: uv
 holt sprachkurs über die https-URL, die Zeile lenkt sie auf den SSH-Key um.
 
 ### sprachkurs anheben
@@ -699,7 +712,7 @@ wenn telefon-ai den neuen Commit einträgt:
 ```bash
 git -C ../sprachkurs fetch && git -C ../sprachkurs rev-parse origin/main
 # den Hash als rev in pyproject.toml [tool.uv.sources] eintragen, dann:
-uv lock && uv run --extra dev python -m pytest -q
+uv lock && uv run --extra dev --group sprachkurs python -m pytest -q
 ```
 
 Als PR in telefon-ai, danach `ZIEL=<host> deploy/push.sh`. Wer an beiden Repos zugleich
@@ -710,7 +723,7 @@ committet das nicht.
 Jedes Update:
 
 ```bash
-ssh -t kitelefon.local 'bash -lc "cd ~/telefon-ai && git pull && uv sync --extra pi && \
+ssh -t kitelefon.local 'bash -lc "cd ~/telefon-ai && git pull && uv sync --extra pi --group sprachkurs && \
   sudo systemctl restart kitelefon && systemctl is-active kitelefon"'
 ```
 
@@ -734,6 +747,9 @@ uv run --extra dev python -m pytest -q            # Unit-Tests, schnell
 uv run --extra dev python -m pytest -q -m live    # echte OpenAI Realtime API (default-skipped)
 uv run --extra dev python -m pytest -q -m pi      # nur auf Pi-Hardware
 ```
+
+Ohne das Paket `sprachkurs` werden die Tests übersprungen, die es brauchen.
+Die volle Suite: `uv run --extra dev --group sprachkurs python -m pytest -q`.
 
 Immer über `uv run --extra dev python -m pytest` starten, nicht über ein bloßes
 `pytest`: Ein fremdes pytest im PATH (z. B. aus Homebrew) sammelt die Tests falsch ein.

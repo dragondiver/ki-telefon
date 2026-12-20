@@ -1,3 +1,5 @@
+import pytest
+
 from kitelefon.config import Settings
 
 
@@ -18,6 +20,7 @@ def test_figuren_modell_gross_camille_mini(monkeypatch, ohne_kitelefon_env):
 
 
 def test_sprachkurs_paket_ist_importierbar():
+    pytest.importorskip("sprachkurs", reason="Gruppe sprachkurs nicht installiert")
     import sprachkurs.prompt  # noqa: F401
     from sprachkurs.regeln import vad_fuer_level
 

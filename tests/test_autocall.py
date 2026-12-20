@@ -213,7 +213,7 @@ async def test_normal_call_still_works_with_bell_present(tmp_path):
 
     cm = CallManager(
         hookswitch=hook,
-        dialer=FakeDialer(3),
+        dialer=FakeDialer(1),  # irgendeine Figur; Ziffer 3 gibt es nur mit Paket
         audio=FakeAudio(),
         open_session=open_session,
         queue=TaskQueue(tmp_path / "tasks.db"),

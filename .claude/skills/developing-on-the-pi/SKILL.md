@@ -34,6 +34,10 @@ the tree is clean or the other instance's work is committed.
 
 ## Testing
 
+- `uv sync` without `--group sprachkurs` removes the French course package from
+  the venv (digit 3 disappears). On the Pi always `uv sync --extra pi --group sprachkurs`.
+  `uv run` and `uv run --no-sync` leave the package alone.
+
 - Full suite on the Pi: `uv run --extra dev python -m pytest -q` (via the login-shell wrapper).
 - **On the Mac `uv` lives at `~/.local/bin/uv`**, so the same command works there.
   The checked-out venv also works directly: `.venv/bin/python -m pytest -q`. Use this when the Pi is powered

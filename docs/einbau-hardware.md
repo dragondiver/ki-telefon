@@ -415,7 +415,7 @@ Für schnellen Wiederaufbau nach Boardwechsel — in dieser Reihenfolge:
 
 - [ ] eMMC flashen (BOOT-Button + `rpiboot` + `rpi-imager`)
 - [ ] `libportaudio2` per apt installieren (nicht im uv-Lock)
-- [ ] `git clone` + `uv sync`
+- [ ] `git clone` + `uv sync --extra pi --group sprachkurs`
 - [ ] `.env` und `token_*.json` vom alten System kopieren
 - [ ] `/etc/udev/rules.d/85-kitelefon-audio.rules` anlegen
 - [ ] `/etc/asound.conf` mit `plug`-Default anlegen

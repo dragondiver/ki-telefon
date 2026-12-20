@@ -14,7 +14,6 @@ dependencies = [
     "requests>=2.31",
     "anthropic>=1.2.0",
     "psycopg[binary]>=3.2",
-    "sprachkurs",
 ]
 
 [project.optional-dependencies]
@@ -29,12 +28,22 @@ pi = [
     "lgpio>=0.2",
 ]
 
+[dependency-groups]
+# Franzoesischkurs (Ziffer 3). Bewusst eine Gruppe und kein Extra: Ein Extra
+# stuende in den Paket-Metadaten, und pip suchte bei `.[sprachkurs]` auf PyPI
+# nach einem fremden Paket dieses Namens. Die Gruppe steht NICHT in
+# default-groups: Wer das Telefon ohne den privaten Kurs installiert, braucht
+# weder Token noch Zugriff. Mit Kurs: `uv sync --group sprachkurs`.
+# Achtung: ein `uv sync` OHNE die Gruppe entfernt das Paket wieder.
+sprachkurs = ["sprachkurs"]
+
 [project.scripts]
 kitelefon = "kitelefon.__main__:main"
 
 [tool.uv.sources]
 # Fester Commit statt Pfad-Abhängigkeit (telefon-ai#81): Der Lock hängt nicht an
 # sprachkurs-main, neue Camille-Stände kommen bewusst durch Anheben von `rev`.
+# Nur für die Gruppe `sprachkurs`.
 # Mac und Pi holen per SSH (git config url.…insteadOf), die CI per Token.
 sprachkurs = { git = "https://github.com/dragondiver/sprachkurs", rev = "b190babea320bebdbe31c676ee6a19c14c5c73a2" }
 

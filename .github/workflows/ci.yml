@@ -15,8 +15,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Mit dem Franzoesischkurs (Gruppe sprachkurs). Braucht das Secret, das
+  # PRs aus Forks nicht bekommen; dort entfaellt der Job, "Ohne sprachkurs"
+  # laeuft trotzdem. Dependabot-PRs liegen im eigenen Repo und laufen mit dem Dependabot-Secret.
   test:
     name: Tests
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     # Fest auf 24.04: Mit ubuntu-26.04 (ab Nov. 2026 ubuntu-latest) bringt
     # libportaudio2 19.7 einen PulseAudio-Zweig mit, der ohne Soundserver schon
     # beim Import von sounddevice abbricht. Erst umstellen, wenn das geloest ist.
@@ -58,8 +62,58 @@ jobs:
       # Sicherheit. Marker in pyproject schließen bereits die `live` und `pi` Tests aus.
       - name: Lint und Formatierung (ruff)
         run: |
+          uv run --extra dev --group sprachkurs ruff check .
+          uv run --extra dev --group sprachkurs ruff format --check .
+
+      # Die Gruppe sprachkurs muss mit: Im frischen Venv installiert nur
+      # `--group sprachkurs` das Paket, sonst wuerden die Kurs-Tests uebersprungen.
+      # shell: bash ausdruecklich: Ohne Angabe laeuft `bash -e` ohne pipefail,
+      # dann zaehlt der Exitcode von tee und rote Tests blieben gruen.
+      - name: Run tests
+        shell: bash
+        run: uv run --extra dev --group sprachkurs python -m pytest -q -rs | tee pytest.out
+
+      # Mit installiertem Paket darf kein Test wegen sprachkurs uebersprungen
+      # sein; der Pruefling fuer das Paket muss gelaufen sein.
+      - name: Kurs-Tests wurden wirklich ausgefuehrt
+        shell: bash  # pipefail, siehe oben
+        run: |
+          if grep -i 'SKIPPED.*sprachkurs' pytest.out; then
+            echo "Kurs-Tests uebersprungen, obwohl das Paket installiert ist" >&2
+            exit 1
+          fi
+          uv run --no-sync python -m pytest -q -k test_mit_installiertem_paket_ist_der_kurs_an | tee kurs.out
+          grep -q '1 passed' kurs.out
+
+  # Wie ein Fremder: kein Token, kein git-insteadOf, keine Gruppe. Zeigt, dass
+  # das Telefon ohne den privaten Kurs installiert und getestet werden kann.
+  # Camille (Ziffer 3) fehlt dort; Tests, die das Paket brauchen, werden
+  # uebersprungen.
+  test-ohne-sprachkurs:
+    name: Tests (ohne sprachkurs)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.11"
+          enable-cache: true
+
+      - name: Check lockfile
+        run: uv lock --check
+
+      - name: Install PortAudio
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libportaudio2
+
+      - name: Lint und Formatierung (ruff)
+        run: |
           uv run --extra dev ruff check .
           uv run --extra dev ruff format --check .
 
       - name: Run tests
-        run: uv run --extra dev python -m pytest -q
+        run: uv run --extra dev python -m pytest -q -rs
+
+      - name: Paket ist wirklich nicht installiert
+        run: "! uv run --no-sync python -c 'import sprachkurs'"

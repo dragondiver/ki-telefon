@@ -45,7 +45,7 @@ from kitelefon.haushalt import Haushalt
 from kitelefon.hookswitch import HookEvent, HookSwitch
 from kitelefon.netz_audio import GeraetBesetzt, NetzAudioIO, VerleihFehler
 from kitelefon.personen import mail_ziel_fehler, mail_ziel_pruefen
-from kitelefon.roles import ROLES, Role, bote_rolle, get_role
+from kitelefon.roles import ROLES, Role, bote_rolle, get_role, rolle_verfuegbar
 from kitelefon.sprachkurs_call import SprachkursNichtVerfuegbar
 from kitelefon.tasks import TaskSink
 from kitelefon.tools import (
@@ -873,7 +873,8 @@ class CallManager:
             await self._shutdown_sequence()
             return
 
-        if digit is None or digit == 0 or not 1 <= digit <= 9:
+        # Ziffer 3 ohne das Paket sprachkurs gilt wie eine Ziffer ohne Figur.
+        if digit is None or digit == 0 or not 1 <= digit <= 9 or not rolle_verfuegbar(digit):
             log.debug("no valid digit, waiting for hangup")
             # No valid selection — wait for hangup then bail.
             if self._hangup_event is not None:
