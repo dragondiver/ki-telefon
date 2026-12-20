@@ -44,28 +44,14 @@ What runs without any other system of the author:
 
 What does not run, or needs another repository:
 
-- `sprachkurs` (private repository, French course, role 3). It is a normal entry in the
-  `dependencies` list of `pyproject.toml`, not an optional extra and not a dependency
-  group. The entry points to a private GitHub repository at a fixed commit.
-  Without read access, `uv sync` fails. This was measured with a clean git
-  configuration and no credentials: `git fetch` of the fixed commit stops with
-  "could not read Username for 'https://github.com'" (exit code 128). The same
-  repository URL returns HTTP 404 without a login. The package is not on PyPI, so
-  `pip install -e ".[dev]"` fails too ("No matching distribution found for sprachkurs").
-  The Python code imports `sprachkurs` only inside functions, so everything else
-  can run without it. A reader without access can run the tests like this:
-
-  ```bash
-  uv sync --frozen --extra dev --no-install-package sprachkurs
-  uv run --no-sync python -m pytest -q
-  ```
-
-  Seven tests that need the package fail. All other tests pass. They are in
-  `tests/test_config_sprachkurs.py` and `tests/test_sprachkurs_call.py`.
-  Without the package and without a snapshot file, a call to role 3 ends with an
-  error tone and an entry in the log.
-  Plain `uv run` syncs the environment again and then fails on the private repository.
-  Use `uv run --no-sync`.
+- `sprachkurs` (private repository, French course, role 3). It is optional. Without it,
+  install and tests work, and one thing is missing: Camille on digit 3. Dialling 3 then
+  behaves like a digit without a character. The phone writes one warning to the log at
+  every start. The package is in the dependency group `sprachkurs`, not in the normal
+  dependencies, and it points to the private repository at a fixed commit. If you have
+  read access, install it with `uv sync --extra dev --group sprachkurs`. Careful: a later
+  `uv sync` without `--group sprachkurs` removes the package again. `uv run` does not.
+  Tests that need the package are skipped when it is missing.
 - `rundfunk` (private repository): the "Elektra" speech device and its bridge. It is only
   needed for hands-free mode (`freisprechen`). When `KITELEFON_RUNDFUNK_VERLEIH_URL` and
   `KITELEFON_RUNDFUNK_AGENT_TOKEN` are empty, hands-free mode is off. The tools then
@@ -326,27 +312,28 @@ at that moment. The tool service (above) does not offer
 ## Setup
 
 ```bash
-python3.11 -m venv .venv
-source .venv/bin/activate
-pip install -e ".[dev]"
+git clone https://github.com/dragondiver/ki-telefon.git
+cd ki-telefon
+uv sync --extra dev
 cp .env.example .env
 # At least enter OPENAI_API_KEY.
 # Optional: ANTHROPIC_API_KEY (recipes), SPOTIFY_* + token_*.json (music),
 #           KITELEFON_MISE_EN_PLACE_SECRET (shopping list/recipes).
 
 # Spotify, once per account (opens the browser):
-python scripts/spotify_auth.py --account <name>
+uv run python scripts/spotify_auth.py --account <name>
 ```
-
-The `pip install` line does not work for readers without access to the private
-`sprachkurs` repository. Use the `uv sync` command from the section "For readers
-outside this household" instead.
 
 Start:
 
 ```bash
-python -m kitelefon
+uv run python -m kitelefon
 ```
+
+`python3.11 -m venv .venv && .venv/bin/pip install -e ".[dev]"` works as well.
+
+With read access to the private `sprachkurs` repository, add the French course
+(digit 3): `uv sync --extra dev --group sprachkurs`.
 
 **Keys (Mac dev):**
 
@@ -367,7 +354,7 @@ See `docs/pi-inbetriebnahme.md` §10/§11.)
 ```bash
 # on the Pi:
 sudo apt install -y libportaudio2   # system library for sounddevice (not in the uv lock)
-uv sync --extra pi                  # gpiozero + lgpio
+uv sync --extra pi                  # gpiozero + lgpio; Florian: uv sync --extra pi --group sprachkurs
 python scripts/list_audio.py        # check: USB card + default device visible
 ```
 
@@ -661,8 +648,8 @@ the WAV is recorded at the same time, and you lay it over the cut later.
 Digit 3 of the dial starts a conversation session with **Camille**, the
 French language course assistant. The assistant uses the package `sprachkurs`
 as a **git dependency at a fixed commit**. It keeps progress, grammar and
-evaluations in its own database. The package is in a private repository. See
-"For readers outside this household".
+evaluations in its own database. The package is in a private repository and
+optional. See "For readers outside this household".
 
 The CallManager triggers the opening line of the character only at `in_call`
 (`session.begruessen()`). Before that, it ran into the ringback tone and the
@@ -741,7 +728,9 @@ roles use `KITELEFON_OPENAI_MODEL` (default: `gpt-realtime-2.1`).
 ### Deploy to the Pi
 
 The Pi pulls the code directly from GitHub. `sprachkurs` is a git dependency at
-a fixed commit (`rev` in `pyproject.toml`). `uv sync` fetches exactly this state.
+a fixed commit (`rev` in `pyproject.toml`), in the dependency group `sprachkurs`.
+`uv sync --extra pi --group sprachkurs` fetches exactly this state. Without the group,
+the phone runs without digit 3, and `uv sync` removes the package again.
 A neighbor checkout is not needed.
 
 Once (git access to the private sprachkurs plus database access):
@@ -752,7 +741,7 @@ git config --global url."git@github.com:dragondiver/".insteadOf "https://github.
 echo 'SPRACHKURS_DATABASE_URL=…' >> ~/telefon-ai/.env  # value as on the Mac
 ```
 
-Every Mac that runs `uv sync` needs the same `insteadOf` line. uv fetches
+Every Mac that runs `uv sync --group sprachkurs` needs the same `insteadOf` line. uv fetches
 sprachkurs through the https URL, and the line redirects it to the SSH key.
 
 ### Raise sprachkurs
@@ -763,7 +752,7 @@ telefon-ai enters the new commit:
 ```bash
 git -C ../sprachkurs fetch && git -C ../sprachkurs rev-parse origin/main
 # enter the hash as rev in pyproject.toml [tool.uv.sources], then:
-uv lock && uv run --extra dev python -m pytest -q
+uv lock && uv run --extra dev --group sprachkurs python -m pytest -q
 ```
 
 Do it as a PR in telefon-ai, then `ZIEL=<host> deploy/push.sh`. When you work on
@@ -774,7 +763,7 @@ that.
 Each update:
 
 ```bash
-ssh -t kitelefon.local 'bash -lc "cd ~/telefon-ai && git pull && uv sync --extra pi && \
+ssh -t kitelefon.local 'bash -lc "cd ~/telefon-ai && git pull && uv sync --extra pi --group sprachkurs && \
   sudo systemctl restart kitelefon && systemctl is-active kitelefon"'
 ```
 
@@ -797,6 +786,9 @@ uv run --extra dev python -m pytest -q            # unit tests, fast
 uv run --extra dev python -m pytest -q -m live    # real OpenAI Realtime API (skipped by default)
 uv run --extra dev python -m pytest -q -m pi      # only on Pi hardware
 ```
+
+Without the package `sprachkurs`, the tests that need it are skipped. For the
+full suite use `uv run --extra dev --group sprachkurs python -m pytest -q`.
 
 Always start with `uv run --extra dev python -m pytest`, not with a plain
 `pytest`. A foreign pytest in the PATH (for example from Homebrew) collects the
