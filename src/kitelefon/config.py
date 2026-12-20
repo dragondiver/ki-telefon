@@ -55,7 +55,7 @@ class Settings(BaseSettings):
     autocall_delay_s: float = 0.0  # Sekunden Ruhe bis die KI selbst anruft; 0 = aus
     autocall_max_rings: int = 5
     # Ziffer 0 fährt den Pi herunter (Auflegen während der Gnadenfrist bricht ab).
-    # Braucht passwortloses sudo, siehe README → "Herunterfahren per Wählscheibe".
+    # Braucht passwortloses sudo, siehe README.de.md → "Herunterfahren per Wählscheibe".
     shutdown_digit_enabled: bool = False
     shutdown_grace_s: float = 5.0
     shutdown_command: str = "sudo shutdown -h now"
