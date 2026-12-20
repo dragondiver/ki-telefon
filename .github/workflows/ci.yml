@@ -67,12 +67,16 @@ jobs:
 
       # Die Gruppe sprachkurs muss mit: Im frischen Venv installiert nur
       # `--group sprachkurs` das Paket, sonst wuerden die Kurs-Tests uebersprungen.
+      # shell: bash ausdruecklich: Ohne Angabe laeuft `bash -e` ohne pipefail,
+      # dann zaehlt der Exitcode von tee und rote Tests blieben gruen.
       - name: Run tests
+        shell: bash
         run: uv run --extra dev --group sprachkurs python -m pytest -q -rs | tee pytest.out
 
       # Mit installiertem Paket darf kein Test wegen sprachkurs uebersprungen
       # sein; der Pruefling fuer das Paket muss gelaufen sein.
       - name: Kurs-Tests wurden wirklich ausgefuehrt
+        shell: bash  # pipefail, siehe oben
         run: |
           if grep -i 'SKIPPED.*sprachkurs' pytest.out; then
             echo "Kurs-Tests uebersprungen, obwohl das Paket installiert ist" >&2
@@ -82,7 +86,7 @@ jobs:
           grep -q '1 passed' kurs.out
 
   # Wie ein Fremder: kein Token, kein git-insteadOf, keine Gruppe. Zeigt, dass
-  # das Telefon ohne den privaeten Kurs installiert und getestet werden kann.
+  # das Telefon ohne den privaten Kurs installiert und getestet werden kann.
   # Camille (Ziffer 3) fehlt dort; Tests, die das Paket brauchen, werden
   # uebersprungen.
   test-ohne-sprachkurs:
