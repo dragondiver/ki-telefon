@@ -354,7 +354,8 @@ See `docs/pi-inbetriebnahme.md` §10/§11.)
 ```bash
 # on the Pi:
 sudo apt install -y libportaudio2   # system library for sounddevice (not in the uv lock)
-uv sync --extra pi                  # gpiozero + lgpio; Florian: uv sync --extra pi --group sprachkurs
+uv sync --extra pi                  # gpiozero + lgpio
+# with access to sprachkurs: uv sync --extra pi --group sprachkurs
 python scripts/list_audio.py        # check: USB card + default device visible
 ```
 

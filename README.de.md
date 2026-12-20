@@ -307,7 +307,8 @@ gemacht — `docs/pi-inbetriebnahme.md` §10/§11.)
 ```bash
 # auf dem Pi:
 sudo apt install -y libportaudio2   # System-Lib für sounddevice (nicht im uv-Lock)
-uv sync --extra pi                  # gpiozero + lgpio; Florian: uv sync --extra pi --group sprachkurs
+uv sync --extra pi                  # gpiozero + lgpio
+# mit Zugriff auf sprachkurs: uv sync --extra pi --group sprachkurs
 python scripts/list_audio.py        # prüfen: USB-Karte + default-Gerät sichtbar
 ```
 
