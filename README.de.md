@@ -21,7 +21,7 @@ funktionieren Installation und Tests, nur Camille auf der Ziffer 3 fehlt; dann
 verhält sich die 3 wie eine Ziffer ohne Figur, und der Start schreibt eine
 Warnung ins Log. Das Paket liegt in der Dependency-Group `sprachkurs`. Mit
 Lesezugriff: `uv sync --extra dev --group sprachkurs`. Ein späteres `uv sync`
-ohne die Gruppe entfernt es wieder, `uv run` nicht.
+ohne die Gruppe entfernt es wieder. `uv run` entfernt es nicht.
 
 ```
 ┌──────────────┐    PCM16 24kHz    ┌─────────────────────────┐

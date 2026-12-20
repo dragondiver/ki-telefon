@@ -65,8 +65,8 @@ jobs:
           uv run --extra dev --group sprachkurs ruff check .
           uv run --extra dev --group sprachkurs ruff format --check .
 
-      # Die Gruppe sprachkurs muss mit: Ohne --group raeumt `uv run` das
-      # Paket wieder aus dem Venv, und die Kurs-Tests wuerden uebersprungen.
+      # Die Gruppe sprachkurs muss mit: Im frischen Venv installiert nur
+      # `--group sprachkurs` das Paket, sonst wuerden die Kurs-Tests uebersprungen.
       - name: Run tests
         run: uv run --extra dev --group sprachkurs python -m pytest -q -rs | tee pytest.out
 

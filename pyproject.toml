@@ -43,7 +43,8 @@ kitelefon = "kitelefon.__main__:main"
 [tool.uv.sources]
 # Fester Commit statt Pfad-Abhängigkeit (telefon-ai#81): Der Lock hängt nicht an
 # sprachkurs-main, neue Camille-Stände kommen bewusst durch Anheben von `rev`.
-# Nur fuer die Gruppe `sprachkurs`. Mac und Pi holen per SSH (git config url.…insteadOf), die CI per Token.
+# Nur für die Gruppe `sprachkurs`.
+# Mac und Pi holen per SSH (git config url.…insteadOf), die CI per Token.
 sprachkurs = { git = "https://github.com/dragondiver/sprachkurs", rev = "b190babea320bebdbe31c676ee6a19c14c5c73a2" }
 
 [build-system]
