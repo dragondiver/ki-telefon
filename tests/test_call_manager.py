@@ -219,7 +219,7 @@ async def test_tool_handler_writes_to_queue(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_sprachkurs_rolle_finalisiert_auch_bei_leerem_transkript(tmp_path):
+async def test_sprachkurs_rolle_finalisiert_auch_bei_leerem_transkript(tmp_path, monkeypatch):
     """Rolle 3: ein sofortiger Abbruch darf die Sitzung nicht offen lassen.
 
     Bei den Plauderrollen ist ein leeres Transkript nichts zu destillieren
@@ -227,6 +227,9 @@ async def test_sprachkurs_rolle_finalisiert_auch_bei_leerem_transkript(tmp_path)
     waere er falsch: ein Transport-Fehler direkt nach dem Aufbau wuerde
     sonst die DB-Sitzung fuer immer offen lassen.
     """
+    # Ziffer 3 gibt es nur mit Paket (#18); hier geht es um den Ablauf, nicht um
+    # das Paket, deshalb gilt es als vorhanden.
+    monkeypatch.setattr("kitelefon.sprachkurs_call.sprachkurs_verfuegbar", lambda: True)
     queue = TaskQueue(tmp_path / "tasks.db")
     audio = FakeAudio()
     calls: list[tuple[Any, list]] = []

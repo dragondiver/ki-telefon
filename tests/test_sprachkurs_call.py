@@ -1,9 +1,17 @@
+import importlib.util
 import json
 import os
 
 import pytest
 
 from kitelefon import sprachkurs_call as sc
+
+# Diese Tests laufen durch das echte Paket (vad_fuer_level u. a.); ohne die
+# Gruppe sprachkurs werden sie uebersprungen (#18).
+braucht_paket = pytest.mark.skipif(
+    importlib.util.find_spec("sprachkurs") is None,
+    reason="Paket sprachkurs nicht installiert (uv sync --group sprachkurs)",
+)
 
 
 class _Settings:
@@ -35,6 +43,7 @@ def _online(monkeypatch):
     monkeypatch.setattr(sc, "_sitzung_anlegen", lambda conn, lid, level: 42)
 
 
+@braucht_paket
 def test_start_online_liefert_session_und_vad(settings, monkeypatch):
     _online(monkeypatch)
     call = sc.start_sprachkurs_call(settings)
@@ -47,6 +56,7 @@ def test_start_online_liefert_session_und_vad(settings, monkeypatch):
     assert "Level: 4" in settings.sprachkurs_snapshot_path.read_text()
 
 
+@braucht_paket
 def test_start_offline_nutzt_den_schnappschuss(settings, monkeypatch):
     settings.sprachkurs_snapshot_path.write_text("Level: 6\n(alt)")
 
@@ -62,6 +72,7 @@ def test_start_offline_nutzt_den_schnappschuss(settings, monkeypatch):
     assert call.vad_silence_ms == 3000  # konservativ bei offline
 
 
+@braucht_paket
 def test_start_query_fehlschlag_faellt_auf_schnappschuss_zurueck(settings, monkeypatch):
     """Nicht nur der Verbindungsaufbau, auch jede der drei Startabfragen
     muss auf den Schnappschuss degradieren (Abschluss-Review). Vorher fing
@@ -93,6 +104,7 @@ def test_start_query_fehlschlag_ohne_schnappschuss_wirft(settings, monkeypatch):
         sc.start_sprachkurs_call(settings)
 
 
+@braucht_paket
 def test_abschliessen_partial_fehler_notieren_spoolt_nur_ungeschriebenes(settings, monkeypatch):
     """Scheitert _fehler_notieren mittendrin, duerfen NUR die noch nicht
     geschriebenen Fehler in den Spool wandern — sonst legt ein spaeterer
@@ -134,6 +146,7 @@ def test_start_offline_ohne_schnappschuss_wirft(settings, monkeypatch):
         sc.start_sprachkurs_call(settings)  # -> Fehleransage (§7.6)
 
 
+@braucht_paket
 def test_note_error_offline_puffert_und_landet_im_spool(settings, monkeypatch):
     settings.sprachkurs_snapshot_path.write_text("Level: 3\n")
     monkeypatch.setattr(sc, "_verbinden", lambda: (_ for _ in ()).throw(OSError()))
@@ -150,6 +163,7 @@ def test_note_error_offline_puffert_und_landet_im_spool(settings, monkeypatch):
     assert inhalt["ended_by"] == "hangup"
 
 
+@braucht_paket
 def test_offene_fehler_text_formatiert_fuer_die_ansage(settings, monkeypatch):
     _online(monkeypatch)
     monkeypatch.setattr(
