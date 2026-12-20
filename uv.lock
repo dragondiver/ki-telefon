@@ -710,7 +710,6 @@ dependencies = [
     { name = "python-dotenv" },
     { name = "requests" },
     { name = "sounddevice" },
-    { name = "sprachkurs" },
     { name = "websockets" },
 ]
 
@@ -724,6 +723,11 @@ dev = [
 pi = [
     { name = "gpiozero" },
     { name = "lgpio" },
+]
+
+[package.dev-dependencies]
+sprachkurs = [
+    { name = "sprachkurs" },
 ]
 
 [package.metadata]
@@ -743,10 +747,12 @@ requires-dist = [
     { name = "requests", specifier = ">=2.31" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.16" },
     { name = "sounddevice", specifier = ">=0.4.6" },
-    { name = "sprachkurs", git = "https://github.com/dragondiver/sprachkurs?rev=b190babea320bebdbe31c676ee6a19c14c5c73a2" },
     { name = "websockets", specifier = ">=12.0" },
 ]
 provides-extras = ["dev", "pi"]
+
+[package.metadata.requires-dev]
+sprachkurs = [{ name = "sprachkurs", git = "https://github.com/dragondiver/sprachkurs?rev=b190babea320bebdbe31c676ee6a19c14c5c73a2" }]
 
 [[package]]
 name = "lgpio"

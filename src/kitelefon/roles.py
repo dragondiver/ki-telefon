@@ -57,6 +57,7 @@ speichern. Verbote im Prompt treffen oft nicht das, was sie sollen.
 import logging
 from typing import TypedDict
 
+from kitelefon import sprachkurs_call
 from kitelefon.personen import (
     EMPFAENGER,
     SPOTIFY_KONTEN,
@@ -605,6 +606,13 @@ ROLES: list[Role] = [
 ]
 
 
+def rolle_verfuegbar(digit: int) -> bool:
+    """Gibt es zu dieser Ziffer eine Figur? Camille (Ziffer 3) nur mit Paket."""
+    if not 1 <= digit <= 9:
+        return False
+    return not (ROLES[digit - 1].get("sprachkurs") and not sprachkurs_call.sprachkurs_verfuegbar())
+
+
 def get_role(digit: int) -> Role:
     if not 1 <= digit <= 9:
         raise ValueError(f"digit must be in 1..9, got {digit}")
@@ -698,6 +706,8 @@ _BOTE_AUFTRAG = _BOTE_AUFTRAG.replace("__ANDERE_EMPFAENGER__", andere_empfaenger
 def rolle_nach_name(name: str) -> Role | None:
     for r in ROLES:
         if r["name"] == name:
+            if r.get("sprachkurs") and not sprachkurs_call.sprachkurs_verfuegbar():
+                return None
             return r
     return None
 

@@ -20,6 +20,18 @@ Level-Regeln, Lernzustand) lebt im Schwester-Repo `sprachkurs`, eingebunden
 als **Git-Abhängigkeit auf festem Commit** (`rev` in `pyproject.toml`, seit
 telefon-ai#81). Neue sprachkurs-Stände kommen nur durch Anheben von `rev` an —
 siehe README, „sprachkurs anheben". Ein Nachbar-Checkout ist nicht nötig.
+
+**Das Paket ist optional (#18).** `sprachkurs` steht nicht in `dependencies`,
+sondern in der Dependency-Group `sprachkurs`, und ist nicht in den
+Standardgruppen. Installieren: `uv sync --extra dev --group sprachkurs`
+(Mac, Pi: `uv sync --extra pi --group sprachkurs`). **Ein `uv sync` ohne die
+Gruppe entfernt das Paket wieder aus dem Venv.** `uv run` tut das nicht (es
+gleicht nur ein, räumt nichts ab); `uv run --no-sync` auch nicht. Ohne Paket
+ist Ziffer 3 eine Ziffer ohne Figur (`roles.rolle_verfuegbar`,
+`sprachkurs_call.sprachkurs_verfuegbar` über `importlib.util.find_spec`), und
+der Start loggt eine Warnung. Ein kaputter Import bei vorhandenem Paket
+bleibt laut. Neue Stellen, die Figuren aufzählen, müssen `rolle_verfuegbar`
+beachten. Tests, die das Paket brauchen: `pytest.importorskip("sprachkurs")`.
 Spec und Pläne: `sprachkurs/docs/superpowers/`. Eckpunkte im Code hier:
 
 - `sprachkurs_call.py` — Sitzungskontext, Offline-Schnappschuss, Spool

@@ -41,6 +41,8 @@ jobs:
       # pyproject.toml -- that would be --locked, which re-resolves and would
       # have to fetch the private sprachkurs repo and its secret.)
       #
+      # --group sprachkurs nimmt die Abhaengigkeiten des Kurses mit (sie sind
+      # sonst nur in der Gruppe, nicht in den Standard-Abhaengigkeiten).
       # --no-emit-package sprachkurs drops the `sprachkurs @ git+https://…`
       # line. pip-audit would try to clone the private repo to build it and
       # fail without a token. Dropping it costs no coverage: sprachkurs' own
@@ -48,7 +50,7 @@ jobs:
       # only the git line itself goes. It is also what lets this job run
       # without SPRACHKURS_READ_TOKEN, unlike the test job in ci.yml.
       - name: Export locked dependencies
-        run: uv export --frozen --no-emit-project --no-emit-package sprachkurs --format requirements-txt > requirements-audit.txt
+        run: uv export --frozen --no-emit-project --group sprachkurs --no-emit-package sprachkurs --format requirements-txt > requirements-audit.txt
 
       # pip-audit is deliberately unpinned. It resolves advisories against the
       # PyPI advisory database at run time, and pinning the tool is the kind of

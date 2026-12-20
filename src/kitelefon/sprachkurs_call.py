@@ -8,6 +8,7 @@ weg -> Datei statt Datenbank, wird beim naechsten Start nachgetragen).
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import logging
 import os
@@ -18,6 +19,22 @@ from pathlib import Path
 from typing import Any
 
 log = logging.getLogger(__name__)
+
+
+def sprachkurs_verfuegbar() -> bool:
+    """Ist das Paket `sprachkurs` installiert? Entscheidet, ob Camille existiert.
+
+    Nur Vorhandensein, kein Import: Ein kaputter Import bei vorhandenem Paket
+    soll weiter laut scheitern (wie bisher), nicht still den Kurs abschalten.
+    Bewusst eine Funktion statt einer Konstante, damit Tests sie umschalten.
+    """
+    return importlib.util.find_spec("sprachkurs") is not None
+
+
+HINWEIS_KURS_AUS = (
+    "Franzoesischkurs (Ziffer 3) ist aus: Das Paket 'sprachkurs' ist nicht installiert. "
+    "Mit Zugriff auf das private Repo: uv sync --group sprachkurs"
+)
 
 
 class SprachkursNichtVerfuegbar(RuntimeError):

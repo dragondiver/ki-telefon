@@ -2,7 +2,7 @@
 # Pi auf den Stand von origin/main bringen.
 #
 # sprachkurs kommt als Git-Abhängigkeit auf festem Commit (`rev` in
-# pyproject.toml, telefon-ai#81) — `uv sync` holt genau diesen Stand. Eine neue
+# pyproject.toml, telefon-ai#81) — `uv sync --group sprachkurs` holt genau diesen Stand. Eine neue
 # Camille erreicht den Pi also erst, wenn `rev` in telefon-ai angehoben und
 # gemergt ist. Ein Checkout ~/sprachkurs auf dem Pi wird nicht mehr gebraucht.
 #
@@ -41,7 +41,15 @@ echo "→ git pull (fast-forward) in telefon-ai"
 pi "cd ~/telefon-ai && git pull --ff-only -q && git log -1 --format=\"   telefon-ai  %h %s\""
 
 echo "→ uv sync auf dem Pi (Abhängigkeiten, sprachkurs auf dem Commit aus pyproject.toml)"
-pi "cd ~/telefon-ai && uv sync --extra pi -q"
+# --group sprachkurs ausdruecklich: ein `uv sync` ohne die Gruppe nimmt dem
+# Pi das Paket wieder weg, und Ziffer 3 (Camille) verschwindet still.
+pi "cd ~/telefon-ai && uv sync --extra pi --group sprachkurs -q"
+
+echo "→ Import von sprachkurs auf dem Pi prüfen"
+if ! pi "cd ~/telefon-ai && uv run --no-sync python -c \"import sprachkurs\""; then
+  echo "   sprachkurs ist auf dem Pi nicht importierbar — Abbruch vor dem Neustart." >&2
+  exit 1
+fi
 
 # Uhrzeit des Pi vor dem Neustart: Erst eine Startzeile ab diesem Moment
 # stammt vom neuen Prozess. Sofort nach `systemctl restart` steht im Log noch

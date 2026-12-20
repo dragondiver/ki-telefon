@@ -26,6 +26,7 @@ class _RawTermHandler(logging.StreamHandler):
             self.handleError(record)
 
 
+from kitelefon import sprachkurs_call as sprachkurs_modul
 from kitelefon.agents import themenurteil
 from kitelefon.agents.erinnerung import destilliere
 from kitelefon.anrufzaehler import Anrufzaehler
@@ -353,6 +354,25 @@ class _Lazy:
             await self._inner.send_mic_frame(pcm)
 
 
+def _kurs_beim_start_melden() -> bool:
+    """Eine Warnzeile, wenn der Franzoesischkurs fehlt. True = Kurs ist da."""
+    if sprachkurs_modul.sprachkurs_verfuegbar():
+        return True
+    logging.getLogger("kitelefon").warning(sprachkurs_modul.HINWEIS_KURS_AUS)
+    return False
+
+
+async def _kurs_spool_nachtragen(settings: Any, queue: Any) -> None:
+    """Spool des Kurses nachtragen. Ohne das Paket gibt es keinen Spool."""
+    if not sprachkurs_modul.sprachkurs_verfuegbar():
+        return
+    try:
+        ergebnis = await asyncio.to_thread(spool_nachtragen, settings, queue)
+        log.info("Sprachkurs-Spool nachgetragen: %s", ergebnis)
+    except Exception:
+        log.exception("Sprachkurs-Spool-Replay fehlgeschlagen")
+
+
 async def _async_main() -> None:
     # sprachkurs (Rolle 3) liest SPRACHKURS_DATABASE_URL direkt aus
     # os.environ (db.py in dem Nachbar-Repo, nicht ueber unser Settings-
@@ -390,6 +410,7 @@ async def _async_main() -> None:
     # Trennzeile, damit man beim Lesen sieht, wo ein Neustart lag.
     log.info("──────── Start ────────")
     log.info("Starting on platform=%s, log_level=%s", settings.platform, settings.log_level)
+    _kurs_beim_start_melden()
 
     reader_task: asyncio.Task | None = None
     if settings.platform == "mac":
@@ -415,11 +436,7 @@ async def _async_main() -> None:
         # weiterhin unerreichbar) darf den Telefonstart nicht verhindern —
         # jede Exception wird deshalb geloggt und geschluckt, nicht
         # weitergereicht.
-        try:
-            ergebnis = await asyncio.to_thread(spool_nachtragen, settings, queue)
-            log.info("Sprachkurs-Spool nachgetragen: %s", ergebnis)
-        except Exception:
-            log.exception("Sprachkurs-Spool-Replay fehlgeschlagen")
+        await _kurs_spool_nachtragen(settings, queue)
 
         # Danach auch den lokalen Aufgaben-Puffer nachspuelen — siehe
         # _gepufferte_aufgaben_nachspuelen.
