@@ -427,8 +427,8 @@ Der sichere Rückweg bleibt immer:
 ssh kitelefon.local 'sudo shutdown -h now'
 ```
 
-Default ist **aus** — ein Telefon, das unerwartet von selbst klingelt, will
-man bewusst einschalten.
+Default ist **aus**: Ein Telefon, das sich von selbst herunterfahren kann,
+schaltet man bewusst ein.
 
 ## Autostart (systemd)
 

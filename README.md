@@ -20,8 +20,7 @@ Issues and pull requests are welcome, in English or in German.
 ## For readers outside this household
 
 This project was built for one household. Some parts need other systems of the
-author. This list says what runs without them and what does not. Each point was
-checked in the code or by running a command.
+author. This list says what runs without them and what does not.
 
 Language: the prompts, the voices and the speech transcription are German by default.
 Role 8 speaks English and role 3 speaks French. All other roles speak German.
@@ -35,8 +34,8 @@ What runs without any other system of the author:
 - The core call loop: handset, dial, OpenAI Realtime API, roles 1, 2 and 4 to 9.
   You need Python 3.11 or newer and an `OPENAI_API_KEY`. On a Mac, the space bar
   is the handset and the keys 1 to 9 are the dial. No Pi and no hardware are required.
-- Weather (`get_weather`, Open-Meteo, no key). The Anthropic API is needed for recipes,
-  web search and role memory (`ANTHROPIC_API_KEY`).
+- Weather (`get_weather`, Open-Meteo, no key). You need an `ANTHROPIC_API_KEY` for recipes,
+  web search and role memory.
 - Spotify with your own Spotify app and your own Connect speaker (`SPOTIFY_*`).
 - The tool service (`KITELEFON_WERKZEUG_PORT`). It is part of this repository.
 - Delegated tasks. They go to the local file `tasks.db` when
@@ -54,15 +53,15 @@ What does not run, or needs another repository:
   repository URL returns HTTP 404 without a login. The package is not on PyPI, so
   `pip install -e ".[dev]"` fails too ("No matching distribution found for sprachkurs").
   The Python code imports `sprachkurs` only inside functions, so everything else
-  can run without it. This works for a stranger:
+  can run without it. A reader without access can run the tests like this:
 
   ```bash
   uv sync --frozen --extra dev --no-install-package sprachkurs
   uv run --no-sync python -m pytest -q
   ```
 
-  Result of this run: 789 tests passed, 3 skipped, 7 failed. All 7 failures are in
-  `tests/test_config_sprachkurs.py` and `tests/test_sprachkurs_call.py` and need the package.
+  Seven tests that need the package fail. All other tests pass. They are in
+  `tests/test_config_sprachkurs.py` and `tests/test_sprachkurs_call.py`.
   Without the package and without a snapshot file, a call to role 3 ends with an
   error tone and an entry in the log.
   Plain `uv run` syncs the environment again and then fails on the private repository.
@@ -494,8 +493,8 @@ The safe way back always works:
 ssh kitelefon.local 'sudo shutdown -h now'
 ```
 
-The default is **off**. You want to switch on, on purpose, a phone that can
-shut itself down without warning.
+The default is **off**. Turn it on only when you want a phone that can shut
+itself down.
 
 ## Autostart (systemd)
 

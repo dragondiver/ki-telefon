@@ -230,10 +230,10 @@ konfiguriert.
 
 ## Konventionen
 
-- Sprache im Code/Doku: Deutsch im Repo (UX-Strings, Doku). Ausnahme: `README.md` ist
-  Englisch, `README.de.md` ist Deutsch. Eine Änderung an der einen geht im selben PR in
-  die andere. Die übrigen Repo-Dokumente bleiben Deutsch.
-  Identifier-Namen und API-Begriffe in Englisch.
+- Sprache im Code/Doku: Deutsch im Repo (UX-Strings, Doku), Identifier-Namen und
+  API-Begriffe in Englisch. Ausnahme: `README.md` ist Englisch, `README.de.md` ist
+  Deutsch. Eine Änderung an der einen geht im selben PR in die andere. Die übrigen
+  Repo-Dokumente bleiben Deutsch.
 - Tests mit pytest. Hardware-abhängige Tests laufen nur mit `pi`-Marker.
 - Keine geheimen Daten ins Repo: `.env`-File für `OPENAI_API_KEY`.
 
