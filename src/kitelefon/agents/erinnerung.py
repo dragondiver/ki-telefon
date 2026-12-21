@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 
 import anthropic
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from kitelefon.memory import MAX_FAKTEN
 
@@ -111,4 +111,9 @@ async def destilliere(verlauf: list[tuple[str, str]]) -> Erinnerung | None:
         return response.parsed_output
     except anthropic.APIError as exc:
         log.warning("Erinnerung konnte nicht destilliert werden: %s", exc)
+        return None
+    except ValidationError as exc:
+        # Nur der Typ: ValidationError-Texte enthalten die Eingabewerte, also
+        # Teile des Transkripts.
+        log.warning("Erinnerung konnte nicht destilliert werden: %s", type(exc).__name__)
         return None

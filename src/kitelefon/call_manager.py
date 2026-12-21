@@ -14,6 +14,8 @@ from typing import Any, Protocol
 
 from kitelefon import ansagen
 from kitelefon.agents.recipes import (
+    DIENST,
+    TELEFON,
     handle_confirm_recipe,
     handle_discard_recipe,
     handle_modify_recipe,
@@ -1467,9 +1469,9 @@ class CallManager:
             return {"ok": False, "error": "nur am Telefon während eines Rückrufs"}
         if name in ("freisprechen", "hoerer_zurueck"):
             return {"ok": False, "error": "nur am Telefon während eines Gesprächs"}
-        return await self._tool_handler(name, args)
+        return await self._tool_handler(name, args, aufrufer=DIENST)
 
-    async def _tool_handler(self, name: str, args: dict) -> dict:
+    async def _tool_handler(self, name: str, args: dict, aufrufer: str = TELEFON) -> dict:
         if name == "ergebnis_per_mail":
             return self._handle_ergebnis_per_mail(args)
         if name == "freisprechen":
@@ -1495,13 +1497,13 @@ class CallManager:
         if name == "spotify_pause":
             return await handle_spotify_pause(args)
         if name == "suggest_recipe":
-            return await handle_suggest_recipe(args)
+            return await handle_suggest_recipe(args, aufrufer=aufrufer)
         if name == "confirm_recipe":
-            return await handle_confirm_recipe(args)
+            return await handle_confirm_recipe(args, aufrufer=aufrufer)
         if name == "modify_recipe":
-            return await handle_modify_recipe(args)
+            return await handle_modify_recipe(args, aufrufer=aufrufer)
         if name == "discard_recipe":
-            return await handle_discard_recipe(args)
+            return await handle_discard_recipe(args, aufrufer=aufrufer)
         if name == "search_recipes":
             return await handle_search_recipes(args)
         if name == "similar_recipes":

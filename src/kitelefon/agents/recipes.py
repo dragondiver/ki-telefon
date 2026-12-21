@@ -14,13 +14,18 @@ Flow:
      Rezept an.
   5. discard_recipe(): _draft verwerfen.
 
-Single-User-Device (ein Telefonat zur Zeit) → globale _draft/_saved reichen.
+Entwurf und gespeichertes Rezept gehören einem Aufrufer: dem Telefon
+(Standard) oder dem Werkzeug-Dienst (Elektra, Küchen-Display; sie teilen sich
+einen Stand, weil der Dienst nicht erfährt, welches Gerät fragt). Ein Telefonat
+und ein Aufruf über den Dienst können gleichzeitig laufen und dürfen sich
+nicht gegenseitig den Entwurf überschreiben.
 """
 
 from __future__ import annotations
 
 import logging
 import os
+from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import quote
 
@@ -90,10 +95,25 @@ Regeln:
 - Antwortsprache: Deutsch"""
 
 
-_draft: Recipe | None = None
-# (id in mise-en-place, zuletzt gespeicherte Fassung) — Grundlage fürs Ändern
-# nach dem Speichern.
-_saved: tuple[str, Recipe] | None = None
+TELEFON = "telefon"
+DIENST = "dienst"
+
+
+@dataclass
+class _Stand:
+    draft: Recipe | None = None
+    # (id in mise-en-place, zuletzt gespeicherte Fassung) — Grundlage fürs
+    # Ändern nach dem Speichern.
+    saved: tuple[str, Recipe] | None = None
+
+
+_staende: dict[str, _Stand] = {}
+
+
+def _stand(aufrufer: str) -> _Stand:
+    return _staende.setdefault(aufrufer, _Stand())
+
+
 _client: anthropic.AsyncAnthropic | None = None
 
 
@@ -202,15 +222,15 @@ def _aenderungs_prompt(recipe: Recipe, change: str) -> str:
     )
 
 
-async def handle_suggest_recipe(args: dict) -> dict:
+async def handle_suggest_recipe(args: dict, aufrufer: str = TELEFON) -> dict:
     """Generiert ein Rezept via Claude und legt es als Draft ab."""
-    global _draft
+    stand = _stand(aufrufer)
     query = (args.get("query") or "").strip()
     if not query:
         return {"ok": False, "ack": "Was für ein Rezept soll ich vorschlagen?"}
 
     try:
-        _draft = await _generate_recipe(query)
+        draft = await _generate_recipe(query)
     except (anthropic.APIError, KeinRezept, ValidationError) as exc:
         log.exception("recipe generation failed")
         return {
@@ -219,14 +239,15 @@ async def handle_suggest_recipe(args: dict) -> dict:
             "error": str(exc),
         }
 
-    summary = _format_summary(_draft)
+    stand.draft = draft
+    summary = _format_summary(draft)
     log.info(
         "recipe draft: %s (%d ingredients, %d steps)",
-        _draft.title,
-        len(_draft.ingredients),
-        len(_draft.instructions),
+        draft.title,
+        len(draft.ingredients),
+        len(draft.instructions),
     )
-    return {"ok": True, "ack": summary, "title": _draft.title, **_details(_draft)}
+    return {"ok": True, "ack": summary, "title": draft.title, **_details(draft)}
 
 
 def _payload(recipe: Recipe) -> dict:
@@ -253,10 +274,11 @@ def _mise_en_place() -> tuple[str, str] | None:
     return base_url, secret
 
 
-async def handle_confirm_recipe(args: dict, transport=None) -> dict:
+async def handle_confirm_recipe(args: dict, transport=None, aufrufer: str = TELEFON) -> dict:
     """Aktuellen Draft an mise-en-place posten."""
-    global _draft, _saved
-    if _draft is None:
+    stand = _stand(aufrufer)
+    draft = stand.draft
+    if draft is None:
         return {"ok": False, "ack": "Da ist noch kein Rezept zum Speichern."}
 
     ziel = _mise_en_place()
@@ -269,37 +291,50 @@ async def handle_confirm_recipe(args: dict, transport=None) -> dict:
             r = await client.post(
                 f"{base_url}/api/agent/recipes",
                 headers={"Authorization": f"Bearer {secret}"},
-                json=_payload(_draft),
+                json=_payload(draft),
             )
     except httpx.HTTPError as exc:
         return {"ok": False, "ack": "Mise-en-Place antwortet gerade nicht.", "error": str(exc)}
 
     if r.status_code in (200, 201):
-        title = _draft.title
         # id merken, damit ein späteres "mach's mit Hähnchen" dieses Rezept
         # ändert statt ein zweites anzulegen.
         try:
             recipe_id = r.json().get("id")
         except ValueError:
             recipe_id = None
-        _saved = (recipe_id, _draft) if recipe_id else None
-        _draft = None
-        return {"ok": True, "ack": f"'{title}' habe ich in Mise-en-Place gespeichert."}
+        stand.saved = (recipe_id, draft) if recipe_id else None
+        # Nur den Entwurf wegräumen, den wir gespeichert haben: ein neuerer
+        # Vorschlag währenddessen bleibt stehen.
+        if stand.draft is draft:
+            stand.draft = None
+        return {"ok": True, "ack": f"'{draft.title}' habe ich in Mise-en-Place gespeichert."}
     log.error("save recipe failed: %s %s", r.status_code, r.text)
     return {"ok": False, "ack": "Speichern hat nicht geklappt.", "error": f"HTTP {r.status_code}"}
 
 
-async def handle_modify_recipe(args: dict, transport=None) -> dict:
+_VERSCHWUNDEN = {
+    "ok": False,
+    "ack": (
+        "Das Rezept ist inzwischen verworfen worden, deshalb habe ich "
+        "nichts geändert. Sag mir, wenn ich neu anfangen soll."
+    ),
+}
+
+
+async def handle_modify_recipe(args: dict, transport=None, aufrufer: str = TELEFON) -> dict:
     """Ändert den Entwurf — oder das zuletzt gespeicherte Rezept per PUT."""
-    global _draft, _saved
+    stand = _stand(aufrufer)
     change = (args.get("change") or "").strip()
     if not change:
         return {"ok": False, "ack": "Was soll ich am Rezept ändern?"}
 
-    if _draft is None and _saved is None:
+    if stand.draft is None and stand.saved is None:
         return {"ok": False, "ack": "Da ist kein Rezept, das ich ändern könnte."}
 
-    basis = _draft if _draft is not None else _saved[1]  # type: ignore[index]
+    # Stand merken: während der Generierung (Sekunden) kann verworfen oder
+    # bestätigt werden. Nach dem await prüfen wir gegen diesen Stand.
+    basis = stand.draft if stand.draft is not None else stand.saved[1]  # type: ignore[index]
     try:
         neu = await _generate_recipe(_aenderungs_prompt(basis, change))
     except (anthropic.APIError, KeinRezept, ValidationError) as exc:
@@ -311,12 +346,19 @@ async def handle_modify_recipe(args: dict, transport=None) -> dict:
         }
 
     # Noch nicht gespeichert: nur den Entwurf ersetzen, nichts hochladen.
-    if _draft is not None:
-        _draft = neu
+    if stand.draft is basis:
+        stand.draft = neu
         log.info("recipe draft geändert: %s", neu.title)
         return {"ok": True, "gespeichert": False, "ack": _format_summary(neu), **_details(neu)}
 
-    recipe_id, _ = _saved  # type: ignore[misc]
+    # Der Entwurf ist weg oder ein anderer. Wurde genau er inzwischen
+    # gespeichert, ändern wir das gespeicherte Rezept (PUT). Sonst nichts
+    # wiederbeleben und nichts anlegen.
+    if stand.saved is None or stand.saved[1] is not basis:
+        return dict(_VERSCHWUNDEN)
+    vorher = stand.saved
+
+    recipe_id = vorher[0]
     ziel = _mise_en_place()
     if ziel is None:
         return {"ok": False, "ack": "Mise-en-Place ist nicht konfiguriert."}
@@ -333,7 +375,8 @@ async def handle_modify_recipe(args: dict, transport=None) -> dict:
         return {"ok": False, "ack": "Mise-en-Place antwortet gerade nicht.", "error": str(exc)}
 
     if r.status_code in (200, 201):
-        _saved = (recipe_id, neu)
+        if stand.saved is vorher:  # nicht währenddessen verworfen
+            stand.saved = (recipe_id, neu)
         log.info("recipe %s aktualisiert: %s", recipe_id, neu.title)
         return {
             "ok": True,
@@ -345,8 +388,10 @@ async def handle_modify_recipe(args: dict, transport=None) -> dict:
     # Das gespeicherte Rezept ist weg (gelöscht?) — ehrlich sein, nicht
     # heimlich ein zweites anlegen. Genau das wollten wir ja loswerden.
     if r.status_code == 404:
-        _saved = None
-        _draft = neu
+        if stand.saved is not vorher:  # währenddessen verworfen: nichts beleben
+            return dict(_VERSCHWUNDEN)
+        stand.saved = None
+        stand.draft = neu
         return {
             "ok": False,
             "gespeichert": False,
@@ -361,13 +406,13 @@ async def handle_modify_recipe(args: dict, transport=None) -> dict:
     return {"ok": False, "ack": "Das Ändern hat nicht geklappt.", "error": f"HTTP {r.status_code}"}
 
 
-async def handle_discard_recipe(args: dict) -> dict:
-    global _draft, _saved
-    _saved = None
-    if _draft is None:
+async def handle_discard_recipe(args: dict, aufrufer: str = TELEFON) -> dict:
+    stand = _stand(aufrufer)
+    stand.saved = None
+    if stand.draft is None:
         return {"ok": True, "ack": "Okay, kein Rezept gespeichert."}
-    title = _draft.title
-    _draft = None
+    title = stand.draft.title
+    stand.draft = None
     return {"ok": True, "ack": f"'{title}' verworfen."}
 
 

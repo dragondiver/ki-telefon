@@ -33,13 +33,11 @@ def baue_rezept(titel="Gemüse-Couscous", portionen=4, zutaten=("Couscous", "Zuc
 @pytest.fixture(autouse=True)
 def sauberer_zustand(monkeypatch):
     """Modul-globale Zustände zwischen Tests zurücksetzen."""
-    monkeypatch.setattr(recipes, "_draft", None)
-    monkeypatch.setattr(recipes, "_saved", None)
+    recipes._staende.clear()
     monkeypatch.setenv("KITELEFON_MISE_EN_PLACE_URL", "https://example.test")
     monkeypatch.setenv("KITELEFON_MISE_EN_PLACE_SECRET", "geheim")
     yield
-    recipes._draft = None
-    recipes._saved = None
+    recipes._staende.clear()
 
 
 def falscher_generator(monkeypatch, rezept):
@@ -69,14 +67,14 @@ async def test_ohne_rezept_gibt_es_nichts_zu_aendern():
 
 @pytest.mark.asyncio
 async def test_leerer_aenderungswunsch_wird_abgewiesen(monkeypatch):
-    monkeypatch.setattr(recipes, "_draft", baue_rezept())
+    recipes._stand("telefon").draft = baue_rezept()
     ergebnis = await handle_modify_recipe({"change": "   "})
     assert ergebnis["ok"] is False
 
 
 @pytest.mark.asyncio
 async def test_entwurf_wird_ersetzt_und_nicht_hochgeladen(monkeypatch):
-    monkeypatch.setattr(recipes, "_draft", baue_rezept())
+    recipes._stand("telefon").draft = baue_rezept()
     neu = baue_rezept(titel="Couscous mit Hähnchen", zutaten=("Couscous", "Hähnchen"))
     prompts = falscher_generator(monkeypatch, neu)
 
@@ -91,14 +89,14 @@ async def test_entwurf_wird_ersetzt_und_nicht_hochgeladen(monkeypatch):
 
     assert ergebnis["ok"] is True
     assert ergebnis["gespeichert"] is False
-    assert recipes._draft is neu
+    assert recipes._stand("telefon").draft is neu
     assert "Hähnchen" in prompts[0]
     assert "Gemüse-Couscous" in prompts[0]  # altes Rezept liegt dem Prompt bei
 
 
 @pytest.mark.asyncio
 async def test_confirm_merkt_sich_die_id(monkeypatch):
-    monkeypatch.setattr(recipes, "_draft", baue_rezept())
+    recipes._stand("telefon").draft = baue_rezept()
 
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.method == "POST"
@@ -107,15 +105,15 @@ async def test_confirm_merkt_sich_die_id(monkeypatch):
     ergebnis = await handle_confirm_recipe({}, transport=httpx.MockTransport(handler))
 
     assert ergebnis["ok"] is True
-    assert recipes._saved is not None
-    assert recipes._saved[0] == "abc-123"
-    assert recipes._draft is None
+    assert recipes._stand("telefon").saved is not None
+    assert recipes._stand("telefon").saved[0] == "abc-123"
+    assert recipes._stand("telefon").draft is None
 
 
 @pytest.mark.asyncio
 async def test_gespeichertes_rezept_wird_per_put_geaendert(monkeypatch):
     alt = baue_rezept()
-    monkeypatch.setattr(recipes, "_saved", ("abc-123", alt))
+    recipes._stand("telefon").saved = ("abc-123", alt)
     neu = baue_rezept(titel="Couscous mit Hähnchen", zutaten=("Couscous", "Hähnchen"))
     falscher_generator(monkeypatch, neu)
 
@@ -139,12 +137,12 @@ async def test_gespeichertes_rezept_wird_per_put_geaendert(monkeypatch):
     assert gesehen["url"] == "https://example.test/api/agent/recipes/abc-123"
     assert gesehen["auth"] == "Bearer geheim"
     assert gesehen["body"]["title"] == "Couscous mit Hähnchen"
-    assert recipes._saved == ("abc-123", neu)
+    assert recipes._stand("telefon").saved == ("abc-123", neu)
 
 
 @pytest.mark.asyncio
 async def test_verschwundenes_rezept_wird_nicht_heimlich_neu_angelegt(monkeypatch):
-    monkeypatch.setattr(recipes, "_saved", ("weg-999", baue_rezept()))
+    recipes._stand("telefon").saved = ("weg-999", baue_rezept())
     neu = baue_rezept(titel="Couscous mit Hähnchen")
     falscher_generator(monkeypatch, neu)
 
@@ -160,14 +158,14 @@ async def test_verschwundenes_rezept_wird_nicht_heimlich_neu_angelegt(monkeypatc
 
     assert ergebnis["ok"] is False
     assert aufrufe == ["PUT"]  # kein stiller POST hinterher
-    assert recipes._saved is None
-    assert recipes._draft is neu  # Arbeit ist nicht verloren
+    assert recipes._stand("telefon").saved is None
+    assert recipes._stand("telefon").draft is neu  # Arbeit ist nicht verloren
     assert "neu speichern" in ergebnis["ack"]
 
 
 @pytest.mark.asyncio
 async def test_netzfehler_meldet_sich_ehrlich(monkeypatch):
-    monkeypatch.setattr(recipes, "_saved", ("abc-123", baue_rezept()))
+    recipes._stand("telefon").saved = ("abc-123", baue_rezept())
     falscher_generator(monkeypatch, baue_rezept(titel="Neu"))
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -183,8 +181,8 @@ async def test_netzfehler_meldet_sich_ehrlich(monkeypatch):
 @pytest.mark.asyncio
 async def test_entwurf_hat_vorrang_vor_gespeichertem(monkeypatch):
     """Nach dem Speichern ein neuer Vorschlag: die Änderung trifft den Entwurf."""
-    monkeypatch.setattr(recipes, "_saved", ("alt-1", baue_rezept(titel="Altes")))
-    monkeypatch.setattr(recipes, "_draft", baue_rezept(titel="Neuer Entwurf"))
+    recipes._stand("telefon").saved = ("alt-1", baue_rezept(titel="Altes"))
+    recipes._stand("telefon").draft = baue_rezept(titel="Neuer Entwurf")
     prompts = falscher_generator(monkeypatch, baue_rezept(titel="Neuer Entwurf, geändert"))
 
     def keine_anfragen(request: httpx.Request) -> httpx.Response:
@@ -201,9 +199,180 @@ async def test_entwurf_hat_vorrang_vor_gespeichertem(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_discard_vergisst_auch_das_gespeicherte(monkeypatch):
-    monkeypatch.setattr(recipes, "_saved", ("abc-123", baue_rezept()))
+    recipes._stand("telefon").saved = ("abc-123", baue_rezept())
     await handle_discard_recipe({})
-    assert recipes._saved is None
+    assert recipes._stand("telefon").saved is None
+
+
+# --- Telefon und Werkzeug-Dienst haben je ihren Stand (#95) --------------
+
+
+def _post_ok(id_="tel-1"):
+    gesehen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        gesehen.append((request.method, json.loads(request.content)["title"]))
+        return httpx.Response(201, json={"id": id_})
+
+    return gesehen, httpx.MockTransport(handler)
+
+
+@pytest.mark.asyncio
+async def test_telefon_und_dienst_ueberschreiben_sich_nicht(monkeypatch):
+    falscher_generator(monkeypatch, baue_rezept(titel="Telefon-Rezept"))
+    await recipes.handle_suggest_recipe({"query": "x"})
+    falscher_generator(monkeypatch, baue_rezept(titel="Dienst-Rezept"))
+    await recipes.handle_suggest_recipe({"query": "y"}, aufrufer=recipes.DIENST)
+
+    assert recipes._stand("telefon").draft.title == "Telefon-Rezept"
+    assert recipes._stand("dienst").draft.title == "Dienst-Rezept"
+
+
+@pytest.mark.asyncio
+async def test_confirm_am_telefon_speichert_nur_das_eigene_rezept():
+    recipes._stand("telefon").draft = baue_rezept(titel="Telefon-Rezept")
+    recipes._stand("dienst").draft = baue_rezept(titel="Dienst-Rezept")
+    gesehen, transport = _post_ok()
+
+    ergebnis = await handle_confirm_recipe({}, transport=transport)
+
+    assert ergebnis["ok"] is True
+    assert gesehen == [("POST", "Telefon-Rezept")]
+    assert recipes._stand("telefon").draft is None
+    assert recipes._stand("dienst").draft.title == "Dienst-Rezept"  # unberührt
+    assert recipes._stand("dienst").saved is None
+
+
+@pytest.mark.asyncio
+async def test_dienst_hat_ohne_eigenen_entwurf_nichts_zu_speichern_oder_aendern():
+    recipes._stand("telefon").draft = baue_rezept()
+    assert (await handle_confirm_recipe({}, aufrufer=recipes.DIENST))["ok"] is False
+    assert (await handle_modify_recipe({"change": "x"}, aufrufer=recipes.DIENST))["ok"] is False
+
+
+@pytest.mark.asyncio
+async def test_discard_am_telefon_laesst_den_dienst_in_ruhe():
+    recipes._stand("telefon").draft = baue_rezept(titel="A")
+    recipes._stand("dienst").draft = baue_rezept(titel="B")
+    recipes._stand("dienst").saved = ("d-1", baue_rezept(titel="B"))
+    await handle_discard_recipe({})
+    assert recipes._stand("telefon").draft is None
+    assert recipes._stand("dienst").draft.title == "B"
+    assert recipes._stand("dienst").saved is not None
+
+
+@pytest.mark.asyncio
+async def test_call_manager_gibt_dem_dienst_seinen_stand(monkeypatch):
+    """werkzeug_ausfuehren (Dienst) und _tool_handler (Telefon) trennen sich."""
+    from types import SimpleNamespace
+
+    from kitelefon.call_manager import CallManager
+
+    falscher_generator(monkeypatch, baue_rezept(titel="Dienst-Rezept"))
+    cm = SimpleNamespace()  # _tool_handler braucht fuer Rezepte nichts vom Manager
+    await CallManager.werkzeug_ausfuehren(
+        SimpleNamespace(
+            _tool_handler=lambda n, a, aufrufer="telefon": CallManager._tool_handler(
+                cm, n, a, aufrufer
+            )
+        ),
+        "suggest_recipe",
+        {"query": "x"},
+    )
+    assert recipes._stand("dienst").draft.title == "Dienst-Rezept"
+    assert recipes._stand("telefon").draft is None
+
+
+# --- Verwerfen/Bestätigen während der Generierung (#95) ------------------
+
+
+def _bremse(monkeypatch, rezept, eingriff):
+    """_generate_recipe, das mitten im Aufruf etwas anderes passieren lässt."""
+
+    async def fake(query: str) -> Recipe:
+        await eingriff()
+        return rezept
+
+    monkeypatch.setattr(recipes, "_generate_recipe", fake)
+
+
+@pytest.mark.asyncio
+async def test_discard_waehrend_modify_belebt_den_entwurf_nicht_wieder(monkeypatch):
+    recipes._stand("telefon").draft = baue_rezept()
+    _bremse(monkeypatch, baue_rezept(titel="Neu"), lambda: handle_discard_recipe({}))
+
+    ergebnis = await handle_modify_recipe({"change": "mit Hähnchen"})
+
+    assert ergebnis["ok"] is False
+    assert "verworfen" in ergebnis["ack"]
+    assert recipes._stand("telefon").draft is None
+    assert recipes._stand("telefon").saved is None
+
+
+@pytest.mark.asyncio
+async def test_discard_waehrend_modify_eines_gespeicherten_legt_nichts_an(monkeypatch):
+    recipes._stand("telefon").saved = ("abc-123", baue_rezept())
+    _bremse(monkeypatch, baue_rezept(titel="Neu"), lambda: handle_discard_recipe({}))
+
+    def keine_anfragen(request: httpx.Request) -> httpx.Response:
+        raise AssertionError(f"unerwartete HTTP-Anfrage: {request.method}")
+
+    ergebnis = await handle_modify_recipe(
+        {"change": "x"}, transport=httpx.MockTransport(keine_anfragen)
+    )
+
+    assert ergebnis["ok"] is False
+    assert recipes._stand("telefon").saved is None
+    assert recipes._stand("telefon").draft is None
+
+
+@pytest.mark.asyncio
+async def test_confirm_waehrend_modify_aendert_das_gespeicherte_statt_ein_zweites(monkeypatch):
+    recipes._stand("telefon").draft = baue_rezept(titel="Alt")
+    neu = baue_rezept(titel="Neu")
+    gesehen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        gesehen.append(request.method)
+        return httpx.Response(201 if request.method == "POST" else 200, json={"id": "abc-123"})
+
+    transport = httpx.MockTransport(handler)
+    _bremse(monkeypatch, neu, lambda: handle_confirm_recipe({}, transport=transport))
+
+    ergebnis = await handle_modify_recipe({"change": "x"}, transport=transport)
+
+    assert gesehen == ["POST", "PUT"]  # kein zweites POST
+    assert ergebnis["ok"] is True
+    assert ergebnis["gespeichert"] is True
+    assert recipes._stand("telefon").saved == ("abc-123", neu)
+    assert recipes._stand("telefon").draft is None
+
+
+@pytest.mark.asyncio
+async def test_neuer_vorschlag_waehrend_modify_wird_nicht_ueberschrieben(monkeypatch):
+    recipes._stand("telefon").draft = baue_rezept(titel="Alt")
+    anderes = baue_rezept(titel="Ganz anderes")
+
+    async def neuer_vorschlag():
+        recipes._stand("telefon").draft = anderes
+
+    _bremse(monkeypatch, baue_rezept(titel="Neu"), neuer_vorschlag)
+    ergebnis = await handle_modify_recipe({"change": "x"})
+
+    assert ergebnis["ok"] is False
+    assert recipes._stand("telefon").draft is anderes
+
+
+@pytest.mark.asyncio
+async def test_discard_waehrend_confirm_wirft_nicht(monkeypatch):
+    recipes._stand("telefon").draft = baue_rezept()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        recipes._stand("telefon").draft = None  # wie ein discard mitten im POST
+        return httpx.Response(201, json={"id": "abc-123"})
+
+    ergebnis = await handle_confirm_recipe({}, transport=httpx.MockTransport(handler))
+    assert ergebnis["ok"] is True  # vorher AttributeError auf None.title
 
 
 # --- Das Rezept muss beim Modell ankommen ------------------------------
