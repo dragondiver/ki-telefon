@@ -253,15 +253,23 @@ class RemoteTaskQueue:
         Aufgaben waren aber gerade erst angelegt. Beide haetten stattdessen
         angerufen — zugesagt und nicht getan.
         """
-        return self._zustellung(task_id, weg, an, nur_fertige=False)
+        return self._zustellung(task_id, weg, an, nur_fertige=False, nur_eigene=True)
 
-    def _zustellung(self, task_id: int, weg: str, an: str, *, nur_fertige: bool) -> bool:
+    def _zustellung(
+        self, task_id: int, weg: str, an: str, *, nur_fertige: bool, nur_eigene: bool = False
+    ) -> bool:
         """Wir verschicken hier KEINE Mail.
 
         Wir setzen die Aufgabe auf unzugestellt zurueck und aendern den Weg —
         den Rest macht der Zusteller des Heim-Agenten innerhalb einer Minute.
         So gibt es den Mailversand genau einmal im Haus, mit einem Schluessel
         und einem Fehlerpfad, statt zweimal in zwei Repos.
+
+        nur_eigene: nur Aufgaben mit source = SOURCE. zustellung_aendern
+        bekommt die id aus einer Aufgabe, die dieses Telefon eben selbst
+        angelegt hat; eine erratene id soll keine fremde Aufgabe umstellen.
+        nachtraeglich_per_mail darf dagegen auch Folgeaufgaben umstellen, die
+        heim-agent mit source='mail' anlegt (sie kommen als Rueckruf ans Telefon).
         """
         if weg not in VALID_DELIVER_VIA:
             return False
@@ -274,8 +282,9 @@ class RemoteTaskQueue:
                            delivered_at = NULL, delivery_attempts = 0,
                            last_attempt_at = NULL
                      WHERE id = %s AND (status = 'done' OR NOT %s)
+                       AND (source = %s OR NOT %s)
                     """,
-                    (weg, an or None, task_id, nur_fertige),
+                    (weg, an or None, task_id, nur_fertige, self.SOURCE, nur_eigene),
                 )
                 conn.commit()
                 return cur.rowcount == 1

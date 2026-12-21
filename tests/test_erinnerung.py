@@ -82,3 +82,29 @@ async def test_ablehnung_ergibt_keine_erinnerung(fake_client):
         ("Anrufer", "Ich höre gern Metal, vor allem AC/DC, am liebsten ganz laut."),
     ]
     assert await destilliere(verlauf) is None
+
+
+async def test_validierungsfehler_ergibt_keine_erinnerung_und_loggt_keinen_inhalt(
+    fake_client, caplog
+):
+    """Ein pydantic-ValidationError aus parse() darf das Ende des Anrufs nicht stoeren.
+
+    Sein Text enthaelt die Eingabewerte, hier Teile des Transkripts: ins Log
+    gehoert nur der Typ.
+    """
+    from pydantic import ValidationError
+
+    geheim = "Die Kombination vom Tresor ist 4711"
+
+    async def kaputt(**kwargs):
+        Erinnerung.model_validate({"fakten": geheim, "zusammenfassung": 3})
+
+    fake_client.parse = kaputt
+    with pytest.raises(ValidationError):  # Voraussetzung: das Modell wirft wirklich
+        Erinnerung.model_validate({"fakten": geheim, "zusammenfassung": 3})
+
+    verlauf = [BEGRUESSUNG, ("Anrufer", f"{geheim}, ich höre gern Metal, vor allem AC/DC.")]
+    with caplog.at_level("WARNING"):
+        assert await destilliere(verlauf) is None
+    assert "ValidationError" in caplog.text
+    assert "4711" not in caplog.text

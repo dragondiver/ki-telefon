@@ -219,3 +219,75 @@ def test_flush_fallback_reicht_konsument_durch(monkeypatch, tmp_path):
     assert "konsument" in sql
     assert params[-1] == "sprachkurs"
     assert fallback.list_pending() == []  # als synced markiert
+
+
+class _ZeilenConn:
+    """Eine Aufgabe in Postgres, mit der WHERE-Klausel von _zustellung nachgerechnet.
+
+    Die Parameter stehen am Ende der Liste: (..., id, nur_fertige, source, nur_eigene).
+    Der Test prueft also die Wirkung auf eine Zeile, nicht den SQL-Text.
+    """
+
+    def __init__(self, zeile, captured):
+        self._zeile = zeile
+        self._captured = captured
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, sql, params):
+        self._captured.append((sql, params))
+        _weg, _an, task_id, nur_fertige, source, nur_eigene = params
+        z = self._zeile
+        passt = (
+            z["id"] == task_id
+            and (z["status"] == "done" or not nur_fertige)
+            and (z["source"] == source or not nur_eigene)
+        )
+        if passt:
+            z["deliver_via"] = params[0]
+        return type("Cur", (), {"rowcount": 1 if passt else 0})()
+
+    def commit(self):
+        pass
+
+
+def _zustell_queue(monkeypatch, tmp_path, zeile):
+    captured: list = []
+    monkeypatch.setattr(tasks_mod.psycopg, "connect", lambda *a, **kw: _ZeilenConn(zeile, captured))
+    return RemoteTaskQueue("postgresql://irrelevant", fallback=TaskQueue(tmp_path / "fb.db"))
+
+
+def _zeile(source, status="queued"):
+    return {"id": 7, "source": source, "status": status, "deliver_via": "phone"}
+
+
+def test_zustellung_aendern_stellt_eigene_aufgabe_um(monkeypatch, tmp_path):
+    zeile = _zeile("telefon-ki")
+    q = _zustell_queue(monkeypatch, tmp_path, zeile)
+    assert q.zustellung_aendern(7, "email", "florian") is True
+    assert zeile["deliver_via"] == "email"
+
+
+def test_zustellung_aendern_laesst_fremde_aufgaben_in_ruhe(monkeypatch, tmp_path):
+    zeile = _zeile("mail")
+    q = _zustell_queue(monkeypatch, tmp_path, zeile)
+    assert q.zustellung_aendern(7, "email", "florian") is False
+    assert zeile["deliver_via"] == "phone"
+
+
+def test_nachtraeglich_per_mail_stellt_auch_folgeaufgaben_aus_mail_um(monkeypatch, tmp_path):
+    """heim-agent legt Folgeaufgaben mit source='mail' an; sie kommen als Rueckruf."""
+    zeile = _zeile("mail", status="done")
+    q = _zustell_queue(monkeypatch, tmp_path, zeile)
+    assert q.nachtraeglich_per_mail(7, "florian") is True
+    assert zeile["deliver_via"] == "email"
+
+
+def test_nachtraeglich_per_mail_braucht_weiter_eine_fertige_aufgabe(monkeypatch, tmp_path):
+    zeile = _zeile("mail", status="queued")
+    q = _zustell_queue(monkeypatch, tmp_path, zeile)
+    assert q.nachtraeglich_per_mail(7, "florian") is False
