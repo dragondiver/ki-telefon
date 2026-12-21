@@ -65,6 +65,7 @@ VERLEIH_TIMEOUT_S = 10.0
 VERBINDUNGS_TIMEOUT_S = 5.0
 ZURUECKGEBEN_TIMEOUT_S = 2.0
 MIKRO_VORRAT = 64
+KAPUTT_LOG_ALLE = 100
 
 _LEEREN = object()
 
@@ -135,6 +136,7 @@ class NetzAudioIO:
         # Geschätztes Ende des geschickten Tons (Uhr-Zeit), Grundlage des Rückfalls.
         self._spiel_ende = 0.0
         self.frames_vom_geraet = 0
+        self._kaputte_nachrichten = 0
         self.frames_ans_geraet = 0
 
     # --- Lebenszyklus -------------------------------------------------------------
@@ -365,6 +367,9 @@ class NetzAudioIO:
         except ValueError:
             log.warning("unlesbare Nachricht der Bridge: %r", roh[:80])
             return False
+        if not isinstance(nachricht, dict):
+            self._verworfen(f"Nachricht der Bridge ist kein JSON-Objekt: {roh[:80]!r}")
+            return False
         typ = nachricht.get("type")
         if typ == "wiedergabe":
             self._geraet_spielt = bool(nachricht.get("aktiv"))
@@ -377,7 +382,18 @@ class NetzAudioIO:
         log.debug("Nachricht der Bridge ignoriert: %s", typ)
         return False
 
+    def _verworfen(self, text: str) -> None:
+        """Kaputte Nachricht melden, ohne das Log zu fluten (erste, dann jede 100.)."""
+        self._kaputte_nachrichten += 1
+        if self._kaputte_nachrichten == 1 or self._kaputte_nachrichten % KAPUTT_LOG_ALLE == 0:
+            log.warning("%s (verworfen, bisher %d)", text, self._kaputte_nachrichten)
+
     def _mikro_frame(self, frame: bytes) -> None:
+        if len(frame) % 2:
+            # np.frombuffer(int16) wuerfe sonst ValueError und _lesen meldete
+            # "Verbindung verloren", obwohl nur ein Frame kaputt ist.
+            self._verworfen(f"Mikrofon-Frame mit ungerader Laenge {len(frame)}")
+            return
         jetzt = self._uhr()
         self._letzter_mic_frame = jetzt
         self.frames_vom_geraet += 1

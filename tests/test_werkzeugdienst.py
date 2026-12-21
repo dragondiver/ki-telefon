@@ -172,3 +172,23 @@ async def test_fernaufruf_per_mail_schicken_loggt_keine_argumente(caplog):
         await srv.wait_closed()
     assert "Fernaufruf per_mail_schicken" in caplog.text
     assert "GEHEIM" not in caplog.text
+
+
+async def test_body_ohne_daten_haelt_die_verbindung_nicht_endlos(dienst, monkeypatch):
+    """Content-Length ohne Body: der Dienst gibt nach der Frist auf und schliesst (#97)."""
+    from kitelefon import werkzeugdienst
+
+    monkeypatch.setattr(werkzeugdienst, "BODY_TIMEOUT_S", 0.2)
+    port, aufrufe = dienst
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(
+        b"POST /werkzeuge/add_shopping_item HTTP/1.1\r\nHost: x\r\n"
+        b"Content-Length: 65536\r\nX-Agent-Token: geheim\r\n\r\n"
+    )
+    await writer.drain()
+    try:
+        roh = await asyncio.wait_for(reader.read(), timeout=3)
+    finally:
+        writer.close()
+    assert roh == b"", "Verbindung wird ohne Antwort geschlossen"
+    assert aufrufe == []

@@ -653,6 +653,10 @@ class CallManager:
         if self._bell is None:
             return
         log.info("Rueckruf zu Aufgabe #%s", getattr(rueckruf, "task_id", "?"))
+        # Hebt niemand ab, setzt kein Gespraech den Verlauf neu. Ohne das
+        # Leeren wertet _melde_zustellung das Transkript des vorigen Anrufs
+        # aus und meldet einen unbeantworteten Rueckruf als zugestellt.
+        self._letzter_verlauf = []
         self._laufender_rueckruf = rueckruf
         try:
             await self._eingehender_anruf(

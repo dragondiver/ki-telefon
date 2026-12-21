@@ -144,7 +144,9 @@ class SprachkursCall:
             try:
                 conn = _verbinden()
                 try:
-                    eintraege = _offene_fehler(conn, self.session_id)
+                    # Was beim Notieren an der DB scheiterte, liegt nur im
+                    # Puffer — Fehlerarbeit braucht beides.
+                    eintraege = [*_offene_fehler(conn, self.session_id), *self._fehler_puffer]
                 finally:
                     conn.close()
             except Exception:
@@ -404,9 +406,27 @@ def _spool_datei_nachtragen(pfad: Path, daten: dict[str, Any], learner_name: str
                     "session_id": session_id,
                     "session_finalisiert": True,
                     "fehler": restliche[i:],
+                    "fehler_nachgetragen": [*daten.get("fehler_nachgetragen", []), *restliche[:i]],
                 }
                 _spool_datei_neu_schreiben(pfad, daten)
                 raise
+        if restliche:
+            # Alle Fehler stehen jetzt in der DB. Scheitert danach enqueue()
+            # oder das Verschieben, darf der naechste Start sie nicht noch
+            # einmal notieren. Fuer den Vorfall bleiben sie unter eigenem
+            # Schluessel in der Datei (sie wandert nach erledigt/).
+            daten = {
+                **daten,
+                "fehler": [],
+                "fehler_nachgetragen": [*daten.get("fehler_nachgetragen", []), *restliche],
+            }
+            try:
+                _spool_datei_neu_schreiben(pfad, daten)
+            except Exception:
+                # Die Sitzung und die Fehler stehen in der DB; ein Fehlschlag
+                # hier soll das Nachtragen nicht kippen (dann kaeme der
+                # naechste Start doppelt). Die Datei behaelt den alten Stand.
+                log.exception("Spool-Replay: %s nicht auf fehler: [] zurueckgeschrieben", pfad)
         return session_id
     finally:
         conn.close()

@@ -485,3 +485,53 @@ def test_spool_nachtragen_rueckschreibung_scheitert_bleibt_beim_alten_stand(sett
     )
     # keine liegen gebliebene .tmp-Datei
     assert not list(settings.sprachkurs_spool_dir.glob("*.tmp"))
+
+
+def test_spool_nachtragen_schreibt_fehler_nach_der_schleife_leer_zurueck(settings, monkeypatch):
+    """#98: scheitert enqueue() nach der Fehlerschleife, darf der naechste Start
+    die Fehler nicht noch einmal notieren; die Datei haelt sie unter
+    fehler_nachgetragen fest."""
+    settings.sprachkurs_enqueue = True
+    pfad = _write_spool_file(settings.sprachkurs_spool_dir, session_id=1, session_finalisiert=True)
+    notiert: list[str] = []
+    monkeypatch.setattr(sc, "_verbinden", lambda: _FakeConn())
+    monkeypatch.setattr(
+        sc, "_fehler_notieren", lambda conn, sid, utt, corr, cat: notiert.append(utt)
+    )
+
+    class _KaputteQueue:
+        def enqueue(self, **kw):
+            raise RuntimeError("Queue nicht erreichbar")
+
+    assert sc.spool_nachtragen(settings, _KaputteQueue()) == {
+        "nachgetragen": 0,
+        "fehlgeschlagen": 1,
+    }
+    assert notiert == ["a", "b"]
+    inhalt = json.loads(pfad.read_text())
+    assert inhalt["fehler"] == []
+    assert [e["learner_utterance"] for e in inhalt["fehler_nachgetragen"]] == ["a", "b"]
+
+    # Zweiter Start: die Queue geht, nichts wird doppelt notiert.
+    assert sc.spool_nachtragen(settings, _FakeQueue()) == {"nachgetragen": 1, "fehlgeschlagen": 0}
+    assert notiert == ["a", "b"]
+    erledigt = json.loads((settings.sprachkurs_spool_dir / "erledigt" / pfad.name).read_text())
+    assert len(erledigt["fehler_nachgetragen"]) == 2
+
+
+@braucht_paket
+def test_offene_fehler_text_nimmt_datenbank_und_puffer(settings, monkeypatch):
+    """#98: ein wegen DB-Schluckauf gepufferter Fehler gehoert in die Fehlerarbeit."""
+    _online(monkeypatch)
+    monkeypatch.setattr(
+        sc,
+        "_offene_fehler",
+        lambda conn, sid: [{"learner_utterance": "à marché", "correction": "au marché"}],
+    )
+    call = sc.start_sprachkurs_call(settings)
+    call._fehler_puffer.append(
+        {"learner_utterance": "je suis allé", "correction": "je suis allée", "category": None}
+    )
+    text = call.offene_fehler_text()
+    assert "à marché" in text
+    assert "je suis allé" in text
