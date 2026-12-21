@@ -326,6 +326,12 @@ class NetzAudioIO:
                 WIEDERGABE_NACHSPIELZEIT_S + ueberfaellig,
             )
             self._geraet_spielt = False
+            # Der Puls beginnt jetzt neu: `_letzte_wiedergabe` stammt vom
+            # ANFANG der Antwort und ist sonst so alt wie die ganze Antwort.
+            # Der Wachhund gäbe ein nur verspätetes Gerät sofort auf (#92).
+            # MIC_TOT_S zählt so ab Ende der Wiedergabe, wie nach einem
+            # regulären `aktiv:false`.
+            self._letzte_wiedergabe = self._uhr()
         return (
             self._letztes_stueck is not None
             and self._uhr() - self._letztes_stueck < SENDE_NACHLAUF_S

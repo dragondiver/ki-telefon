@@ -230,7 +230,7 @@ beide Richtungen, der Vertrag steht in `rundfunk/src/rundfunk/verleih.py`.
 Hier übernimmt `src/kitelefon/netz_audio.py` (`NetzAudioIO`) mit derselben
 Schnittstelle wie `AudioIO`; der `CallManager` tauscht das Backend im
 laufenden Gespräch (`audio_umschalten` / `audio_zurueck`). Verliert die
-Bridge das Gerät, oder kommen länger als 5 s keine Mikrofonframes mehr, geht es
+Bridge das Gerät, oder kommen keine Mikrofonframes mehr (nach 5 bis 8 s), geht es
 von selbst zurück in den Hörer, ohne das Gerät neu zu leihen; Auflegen beendet
 immer und gibt das Gerät zurück. Das Gerät ist halbduplex: während es
 spricht, hört es nicht. Einschalten in der `.env`:

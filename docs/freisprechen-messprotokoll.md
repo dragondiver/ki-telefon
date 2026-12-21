@@ -51,9 +51,11 @@ Bestanden, wenn 2, 4 und 5 so eintreten.
    und `Gerät zurückgegeben`. Es darf kein zweites `Gerät verliehen` und keine
    Ansage auf Elektra kommen. Mit der Stoppuhr notieren, wie lange es bis zum
    Rückfall dauert. Erwartet: 5 bis 8 s nach dem Ausschalten, wenn Elektra
-   gerade zuhörte. Stirbt sie mitten in einer Antwort, kommt der Rest der
-   Antwort (nach Schätzung der geschickten Tonlänge) plus 3 s dazu, weil das
-   Telefon das Gerät so lange als spielend ansieht.
+   gerade zuhörte (5 s Schwelle plus bis zu 3 s Prüftakt). Stirbt sie mitten
+   in einer Antwort: Rest der Antwort (nach Schätzung der geschickten
+   Tonlänge) plus 3 s, danach noch einmal 5 bis 8 s. Das Telefon sieht das
+   Gerät so lange als spielend und zählt die 5 s erst ab dem Ende der
+   Wiedergabe.
 4. Das Gespräch am Hörer normal beenden. Elektra wieder einschalten und prüfen,
    dass sie danach wieder auf das Wort reagiert und ein neues Freisprechen
    (M3, Schritt 2) geht.

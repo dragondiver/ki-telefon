@@ -17,7 +17,7 @@ from test_audio_umschalten import (
     _bis,
     im_gespraech,  # noqa: F401
 )
-from test_netz_audio import TOKEN, FakeBridge
+from test_netz_audio import LAUT, TOKEN, FakeBridge
 
 from kitelefon import netz_audio
 from kitelefon.call_manager import CallManager, CallState
@@ -101,8 +101,8 @@ async def test_bridge_antwortet_nicht_beim_zurueckgeben(
         ws.close = haengt
 
         await _bis(lambda: r.cm._audio is r.hoerer)
-        assert not netz.verbunden
-        assert netz._leser is None and netz._sender is None
+        # Das alte Backend wird erst NACH dem Tausch gestoppt: darauf warten.
+        await _bis(lambda: not netz.verbunden and netz._leser is None and netz._sender is None)
         assert not session.closed
         r.hoerer.frames.put_nowait(b"weiter")
         await _bis(lambda: session.frames == [b"weiter"])
@@ -146,3 +146,47 @@ async def test_fliessende_frames_halten_das_netz_geraet(im_gespraech, schneller_
         assert r.cm._audio is netz
         assert len(session.frames) == 30
         await _auflegen(r, lauf)
+
+
+@pytest.mark.asyncio
+async def test_ausbleibendes_aktiv_false_zaehlt_tot_s_ab_dem_fallback():
+    """#87-Rueckfall: Der Puls beginnt am Ende der Wiedergabe, nicht an ihrem Anfang.
+
+    Sonst ist er nach einer langen Antwort sofort aelter als MIC_TOT_S, und der
+    Wachhund gibt ein nur verspaetetes Geraet auf.
+    """
+    uhr = [1000.0]
+    tot_s = 5.0
+    async with FakeBridge() as bridge:
+        audio = NetzAudioIO(bridge.url, TOKEN, uhr=lambda: uhr[0])
+        await audio.start_output()
+        await bridge.sende(LAUT)
+        await _bis(lambda: audio.frames_vom_geraet == 1)
+        await bridge.sende({"type": "wiedergabe", "aktiv": True})
+        await _bis(lambda: audio._geraet_spielt)
+        uhr[0] += 6.0  # laenger als Nachspielzeit (3 s); `aktiv:false` kommt nie
+        # Rueckfall greift: das Alter zaehlt ab jetzt, nicht ab 1000.
+        assert audio.sekunden_seit_mic_frame() == pytest.approx(0.0)
+        assert audio.sekunden_seit_signal() == pytest.approx(0.0)
+
+        uhr[0] += 2.0
+        await bridge.sende(LAUT)  # das Geraet ist nur spaet, die Frames kommen wieder
+        await _bis(lambda: audio.frames_vom_geraet == 2)
+        assert audio.sekunden_seit_mic_frame() == pytest.approx(0.0)
+        assert audio.sekunden_seit_mic_frame() <= tot_s
+        await audio.stop()
+
+
+@pytest.mark.asyncio
+async def test_ausbleibendes_aktiv_false_und_keine_frames_ist_nach_tot_s_tot():
+    uhr = [1000.0]
+    async with FakeBridge() as bridge:
+        audio = NetzAudioIO(bridge.url, TOKEN, uhr=lambda: uhr[0])
+        await audio.start_output()
+        await bridge.sende({"type": "wiedergabe", "aktiv": True})
+        await _bis(lambda: audio._geraet_spielt)
+        uhr[0] += 6.0
+        assert audio.sekunden_seit_mic_frame() == pytest.approx(0.0)  # Rueckfall greift
+        uhr[0] += 6.0
+        assert audio.sekunden_seit_mic_frame() == pytest.approx(6.0)  # > MIC_TOT_S: Wechsel
+        await audio.stop()
