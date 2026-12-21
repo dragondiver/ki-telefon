@@ -222,6 +222,19 @@ class NetzAudioIO:
             self._mikro_ende()
             raise
 
+    def aufgeben(self, grund: str) -> None:
+        """Das Gerät gilt als weg, ohne neu zu leihen (#92). Läuft im Event-Loop.
+
+        Der Wachhund ruft das, wenn keine Mikrofonframes mehr kommen, die
+        Bridge das Gerät aber noch für verbunden hält. `mic_frames()` endet,
+        der CallManager schaltet auf den Hörer und ruft danach `stop()`, das
+        die Verbindung schließt und `zurueckgeben` schickt.
+        """
+        log.warning("Verleih aufgegeben: %s", grund)
+        self.verloren.set()
+        self._geraet_spielt = False
+        self._mikro_ende()
+
     def restart_input(self) -> None:
         """Wachhund-Haken — läuft in `asyncio.to_thread`, deshalb blockierend.
 
@@ -313,6 +326,12 @@ class NetzAudioIO:
                 WIEDERGABE_NACHSPIELZEIT_S + ueberfaellig,
             )
             self._geraet_spielt = False
+            # Der Puls beginnt jetzt neu: `_letzte_wiedergabe` stammt vom
+            # ANFANG der Antwort und ist sonst so alt wie die ganze Antwort.
+            # Der Wachhund gäbe ein nur verspätetes Gerät sofort auf (#92).
+            # MIC_TOT_S zählt so ab Ende der Wiedergabe, wie nach einem
+            # regulären `aktiv:false`.
+            self._letzte_wiedergabe = self._uhr()
         return (
             self._letztes_stueck is not None
             and self._uhr() - self._letztes_stueck < SENDE_NACHLAUF_S

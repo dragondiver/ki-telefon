@@ -20,7 +20,8 @@ Skript ersetzt sie. Dauer etwa 15 Minuten.
 
    Die Zeilen, auf die es ankommt: `Gerät verliehen`, `Gerät zurückgegeben`,
    `Waehlscheibe: Ziffer 1 — Freisprechen ein`, `... — zurueck zum Hoerer`,
-   `Netz-Audio verloren — zurueck zum Hoerer (#38)`, `Verleih beendet: <Grund>`.
+   `Netz-Audio verloren — zurueck zum Hoerer (#38)`, `Verleih beendet: <Grund>`,
+   `Mikro-Wachhund: ... kein Neuleihen, zurueck zum Hoerer (#92)`.
 
 ## M3: Ziffer 1 im Gespräch
 
@@ -39,12 +40,23 @@ Bestanden, wenn 2, 4 und 5 so eintreten.
 ## M5: Elektra verliert die Verbindung
 
 1. Die Telefon-KI anrufen, mit der 1 auf Elektra schalten (wie M3, Schritt 2).
-2. Elektra den Strom nehmen oder das WLAN abschalten, während die Figur redet
-   oder auf eine Antwort wartet.
-3. Erwartet: Das Gespräch fällt in den Hörer zurück und geht dort weiter. Im
-   Log `Verleih beendet: ...` und `Netz-Audio verloren — zurueck zum Hoerer`.
-   Mit dem Stoppen der Uhr notieren, wie lange es bis zum Rückfall dauert.
-4. Das Gespräch am Hörer normal beenden. Elektra wieder anschließen und prüfen,
+2. Elektra vollständig ausschalten (sie hat einen Akku, das Netzteil abziehen
+   reicht nicht) oder das WLAN abschalten, während die
+   Figur redet oder auf eine Antwort wartet.
+3. Erwartet: Das Gespräch fällt in den Hörer zurück und geht dort weiter. Die
+   Bridge hält das Gerät noch etwa 40 s für verbunden, deshalb kommt kein
+   `Verleih beendet`. Im Log steht stattdessen
+   `Mikro-Wachhund: ... kein Mikrofon-Frame auf dem Netz-Audio — kein Neuleihen,
+   zurueck zum Hoerer (#92)`, danach `Netz-Audio verloren — zurueck zum Hoerer`
+   und `Gerät zurückgegeben`. Es darf kein zweites `Gerät verliehen` und keine
+   Ansage auf Elektra kommen. Mit der Stoppuhr notieren, wie lange es bis zum
+   Rückfall dauert. Erwartet: 5 bis 8 s nach dem Ausschalten, wenn Elektra
+   gerade zuhörte (5 s Schwelle plus bis zu 3 s Prüftakt). Stirbt sie mitten
+   in einer Antwort: Rest der Antwort (nach Schätzung der geschickten
+   Tonlänge) plus 3 s, danach noch einmal 5 bis 8 s. Das Telefon sieht das
+   Gerät so lange als spielend und zählt die 5 s erst ab dem Ende der
+   Wiedergabe.
+4. Das Gespräch am Hörer normal beenden. Elektra wieder einschalten und prüfen,
    dass sie danach wieder auf das Wort reagiert und ein neues Freisprechen
    (M3, Schritt 2) geht.
 
