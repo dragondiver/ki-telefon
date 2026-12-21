@@ -32,6 +32,7 @@ from kitelefon.tools import ALL_TOOL_SCHEMAS, NUR_NAME_LOGGEN
 log = logging.getLogger(__name__)
 
 MAX_BODY = 64 * 1024
+BODY_TIMEOUT_S = 10.0
 # freisprechen/hoerer_zurueck (#38) haengen am Audioweg eines laufenden
 # Gespraechs — von Elektra aus ergibt das keinen Sinn.
 NUR_AM_TELEFON = {"ergebnis_per_mail", "freisprechen", "hoerer_zurueck"}
@@ -68,7 +69,13 @@ async def _lies(reader: asyncio.StreamReader) -> tuple[str, str, dict[str, str],
             name, wert = z.split(":", 1)
             kopfzeilen[name.strip().lower()] = wert.strip()
     laenge = min(int(kopfzeilen.get("content-length", "0") or 0), MAX_BODY)
-    koerper = await reader.readexactly(laenge) if laenge else b""
+    # Ohne Frist hielte ein Client mit Content-Length und ohne Body die
+    # Verbindung endlos offen (der Dienst prueft den Token erst danach).
+    koerper = (
+        await asyncio.wait_for(reader.readexactly(laenge), timeout=BODY_TIMEOUT_S)
+        if laenge
+        else b""
+    )
     return methode, pfad.split("?", 1)[0], kopfzeilen, koerper
 
 

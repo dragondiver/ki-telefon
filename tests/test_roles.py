@@ -607,3 +607,9 @@ def test_gedaechtnis_wird_nicht_delegiert():
         if r.get("sprachkurs"):
             continue
         assert "Haushaltsgedächtnis" in full_instructions(r), r["name"]
+
+
+def test_delegation_nennt_elektra_als_zustellung():
+    from kitelefon.roles import DELEGATION_SUFFIX
+
+    assert "'elektra'" in DELEGATION_SUFFIX
