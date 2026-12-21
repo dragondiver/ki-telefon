@@ -196,3 +196,46 @@ async def test_nie_signal_zaehlt_ab_anrufbeginn():
     hangup.set()
     await asyncio.wait_for(task, timeout=1.0)
     assert audio.restarts >= 1
+
+
+class NetzFakeAudio(FakeAudio):
+    """Wie FakeAudio, mit dem Haken des Netz-Backends (#92)."""
+
+    def __init__(self):
+        super().__init__()
+        self.aufgegeben: list[str] = []
+
+    def aufgeben(self, grund: str) -> None:
+        self.aufgegeben.append(grund)
+
+
+@pytest.mark.asyncio
+async def test_netz_wachhund_gibt_beim_ersten_ausbleiben_auf_ohne_neustart():
+    audio = NetzFakeAudio()
+    hangup = asyncio.Event()
+    task = asyncio.create_task(
+        CallManager._mikro_wachhund_lauf(audio, hangup, pruef_s=0.01, tot_s=0.05, netz=True)
+    )
+    audio.alter = 0.3
+    await asyncio.wait_for(task, timeout=1.0)  # kehrt von selbst zurueck
+    assert len(audio.aufgegeben) == 1
+    assert audio.restarts == 0
+    assert audio.gespielt == [], "keine Ansage aufs Geraet"
+
+
+@pytest.mark.asyncio
+async def test_netz_wachhund_laesst_die_stille_todesart_wie_sie_ist():
+    """Frames ohne Signal (#41): auch beim Netz-Backend wie bisher Neustart."""
+    audio = NetzFakeAudio()
+    hangup = asyncio.Event()
+    task = asyncio.create_task(
+        CallManager._mikro_wachhund_lauf(
+            audio, hangup, pruef_s=0.01, tot_s=0.05, still_s=0.05, netz=True
+        )
+    )
+    audio.stille = 0.3
+    await asyncio.sleep(0.05)
+    hangup.set()
+    await asyncio.wait_for(task, timeout=1.0)
+    assert audio.restarts == 1
+    assert audio.aufgegeben == []

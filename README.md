@@ -276,7 +276,8 @@ directions. The contract is in `rundfunk/src/rundfunk/verleih.py`.
 Here `src/kitelefon/netz_audio.py` (`NetzAudioIO`) takes over, with the same
 interface as `AudioIO`. The `CallManager` swaps the backend during a running
 conversation (`audio_umschalten` / `audio_zurueck`). When the bridge loses the
-device, the audio returns to the handset by itself. Hanging up always ends the
+device, or no microphone frames arrive for more than 5 s, the audio returns to the
+handset by itself, without lending the device again. Hanging up always ends the
 call and returns the device. The device is half duplex: while it speaks, it does
 not listen. Switch it on in `.env`:
 

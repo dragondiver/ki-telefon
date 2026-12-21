@@ -969,6 +969,7 @@ class CallManager:
         pruef_s: float = MIC_PRUEF_S,
         tot_s: float = MIC_TOT_S,
         still_s: float = MIC_STILL_S,
+        netz: bool = False,
     ) -> None:
         """Begleit-Task wie die Sitzungsuhr: prueft Puls UND Inhalt.
 
@@ -976,6 +977,15 @@ class CallManager:
         mehr (tot_s), oder er liefert Frames ohne jeden Inhalt (still_s,
         #41). Fuer die Anruferin ist der Unterschied null — sie redet ins
         Leere.
+
+        Ausnahme Netz-Audio (netz=True, #92): Bleiben die Frames aus, ist
+        ein Neustart sinnlos. Er wuerde dasselbe Geraet neu leihen, das die
+        Bridge noch fuer verbunden haelt (ihr Ping-Timeout braucht rund
+        40 s). Der Wachhund beendet stattdessen die Mikrofon-Pumpe des
+        Backends (`aufgeben()`) und kehrt zurueck; `_in_call` sieht das
+        Pumpenende und schaltet auf den Hoerer. Der Wechsel laeuft bewusst
+        nicht hier: audio_umschalten() bricht diesen Task ab und wuerde
+        sich mitten im Wechsel selbst abschneiden.
         """
         loop = asyncio.get_running_loop()
         start = loop.time()
@@ -1010,6 +1020,14 @@ class CallManager:
                 grund = f"{still:.0f} s ohne Signal (Frames kommen an)"
             else:
                 grund = f"{alter:.1f} s kein Mikrofon-Frame"
+                if netz:
+                    log.warning(
+                        "Mikro-Wachhund: %s auf dem Netz-Audio — kein Neuleihen, "
+                        "zurueck zum Hoerer (#92)",
+                        grund,
+                    )
+                    audio.aufgeben(grund)
+                    return
             if versuche >= MIC_RESTART_VERSUCHE:
                 # Aufgegeben — und es kommt immer noch kein Frame. Erst
                 # jetzt darf die Ansage kommen: direkt nach dem letzten
@@ -1175,7 +1193,9 @@ class CallManager:
         # Der Mikrofon-Tod (#20) trifft jede Rolle — der Wachhund laeuft
         # deshalb bei jedem Anruf mit, nicht nur im Sprachkurs.
         self._wachhund_task = asyncio.create_task(
-            self._mikro_wachhund_lauf(audio, self._hangup_event)
+            self._mikro_wachhund_lauf(
+                audio, self._hangup_event, netz=audio is not self._hoerer_audio
+            )
         )
 
     def _pumpe_abloesen(self) -> list[asyncio.Task]:
