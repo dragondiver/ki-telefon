@@ -303,6 +303,24 @@ async def test_abgelehntes_rezept_legt_das_gespraech_nicht_lahm(monkeypatch):
     assert ergebnis["ok"] is False
 
 
+@pytest.mark.asyncio
+async def test_ungueltige_modellantwort_legt_das_gespraech_nicht_lahm(monkeypatch):
+    """Abgeschnittenes oder regelwidriges JSON wirft ValidationError aus messages.parse."""
+    from types import SimpleNamespace
+
+    from kitelefon.agents import recipes
+
+    class _Kaputt:
+        async def parse(self, **kwargs):
+            recipes.Recipe.model_validate_json('{"title": "x"')  # wirft ValidationError
+
+    monkeypatch.setattr(
+        recipes, "_get_client", lambda: SimpleNamespace(beta=SimpleNamespace(messages=_Kaputt()))
+    )
+    ergebnis = await recipes.handle_suggest_recipe({"query": "Kichererbsen mit Spinat"})
+    assert ergebnis["ok"] is False
+
+
 # --- Einheit Handvoll (#4) ------------------------------------------------
 
 

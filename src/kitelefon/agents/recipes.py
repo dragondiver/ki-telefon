@@ -27,7 +27,7 @@ from urllib.parse import quote
 import anthropic
 import httpx
 from dotenv import load_dotenv
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 load_dotenv()
 log = logging.getLogger(__name__)
@@ -211,7 +211,7 @@ async def handle_suggest_recipe(args: dict) -> dict:
 
     try:
         _draft = await _generate_recipe(query)
-    except (anthropic.APIError, KeinRezept) as exc:
+    except (anthropic.APIError, KeinRezept, ValidationError) as exc:
         log.exception("recipe generation failed")
         return {
             "ok": False,
@@ -302,7 +302,7 @@ async def handle_modify_recipe(args: dict, transport=None) -> dict:
     basis = _draft if _draft is not None else _saved[1]  # type: ignore[index]
     try:
         neu = await _generate_recipe(_aenderungs_prompt(basis, change))
-    except (anthropic.APIError, KeinRezept) as exc:
+    except (anthropic.APIError, KeinRezept, ValidationError) as exc:
         log.exception("recipe modification failed")
         return {
             "ok": False,
