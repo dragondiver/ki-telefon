@@ -55,6 +55,7 @@ speichern. Verbote im Prompt treffen oft nicht das, was sie sollen.
 """
 
 import logging
+import re
 from typing import TypedDict
 
 from kitelefon import sprachkurs_call
@@ -242,7 +243,9 @@ DELEGATION_SUFFIX = """## Aufgaben abgeben (delegate_task)
   landete schon einmal unbemerkt in der Warteschlange, und die Korrektur
   kostete zwei weitere Anrufe.
 - Die Zustellung IST gebaut. Frag, wie der Anrufer das Ergebnis haben will:
-  Rückruf aufs Telefon ('callback') oder E-Mail ('email'). Bei E-Mail auch,
+  Rückruf aufs Telefon ('callback'), Kuvert auf Elektra, dem Sprachgerät im
+  Wohnzimmer, wo ein Tipp das Ergebnis vorliest ('elektra'), oder E-Mail
+  ('email'). Bei E-Mail auch,
   an wen: __EMPFAENGER__. Mails gehen nur an diese bekannten Personen;
   wünscht er eine andere Adresse, sag ihm das. Sagt er es von selbst, frag
   nicht nochmal. Im Zweifel 'callback'.
@@ -703,6 +706,20 @@ steht, als eine schoene, die du erfunden hast.
 _BOTE_AUFTRAG = _BOTE_AUFTRAG.replace("__ANDERE_EMPFAENGER__", andere_empfaenger(EMPFAENGER))
 
 
+_MARKER_IM_ERGEBNIS = re.compile(r"-{2,}\s*(ERGEBNIS\s+(?:ANFANG|ENDE))\s*-{2,}", re.IGNORECASE)
+
+
+def _marker_entschaerfen(ergebnis: str) -> str:
+    """Anfangs- und Endmarker im Ergebnistext unbrauchbar machen.
+
+    Das Ergebnis stammt aus einer Netzrecherche. Steht dort der Endmarker,
+    sieht der Rest wie Anweisung aus und bricht aus "nur vorlesen" aus. Nur
+    die Strichreihen werden durch eckige Klammern ersetzt, der uebrige Text bleibt Zeichen fuer
+    Zeichen gleich, weil `_ergebnis_vorgelesen` damit vergleicht.
+    """
+    return _MARKER_IM_ERGEBNIS.sub(lambda m: f"[{m.group(1)}]", ergebnis)
+
+
 def rolle_nach_name(name: str) -> Role | None:
     for r in ROLES:
         if r["name"] == name:
@@ -741,7 +758,7 @@ def bote_rolle(beschreibung: str, ergebnis: str, basis: str = "") -> Role:
     # ausgeben muessen — sonst muesste die Figur erklaeren, woher sie das hat.
     rolle["ist_ki"] = True
     rolle["auftrag"] = _BOTE_AUFTRAG.format(
-        beschreibung=beschreibung.strip(), ergebnis=ergebnis.strip()
+        beschreibung=beschreibung.strip(), ergebnis=_marker_entschaerfen(ergebnis.strip())
     )
     return rolle
 

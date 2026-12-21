@@ -274,3 +274,29 @@ async def test_restart_input_ohne_bridge_wirft_und_setzt_verloren():
     assert audio.verloren.is_set()
     with contextlib.suppress(Exception):
         await audio.stop()
+
+
+@pytest.mark.asyncio
+async def test_kaputte_frames_und_nachrichten_beenden_den_verleih_nicht(caplog):
+    """Ungerader Mikrofon-Frame und Nicht-Objekt-JSON werden verworfen (#97)."""
+    import logging
+
+    async with FakeBridge() as bridge:
+        audio = NetzAudioIO(bridge.url, TOKEN)
+        await audio.start_output()
+        audio.start_input()
+        with caplog.at_level(logging.WARNING, logger="kitelefon.netz_audio"):
+            await bridge.sende(b"\x00\x10\x00")  # 3 Bytes
+            await bridge.sende("[1, 2]")
+            await bridge.sende("42")
+            for _ in range(250):
+                await bridge.sende(b"\x01")
+            await bridge.sende(LAUT)
+            assert await _erstes_frame(audio) == LAUT
+
+        assert not audio.verloren.is_set()
+        assert audio.verbunden
+        assert audio.frames_vom_geraet == 1
+        warnungen = [r for r in caplog.records if "verworfen" in r.getMessage()]
+        assert 1 <= len(warnungen) < 20, "Log wird nicht geflutet"
+        await audio.stop()

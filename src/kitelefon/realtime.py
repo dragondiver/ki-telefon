@@ -384,13 +384,28 @@ class RealtimeSession:
             log.info("Tool-Aufruf %s (Argumente ausgelassen)", name)
         else:
             log.info("Tool-Aufruf %s%s", name, args)
-        result = self._tool_handler(name, args)
-        if inspect.isawaitable(result):
-            result = await result
-        if nur_name:
-            log.info("Tool-Ergebnis %s (ausgelassen)", name)
+        try:
+            result = self._tool_handler(name, args)
+            if inspect.isawaitable(result):
+                result = await result
+        except Exception as exc:
+            # Ein Handler darf den Anruf nicht beenden: Ohne diesen Fang lief
+            # die Ausnahme durch run() bis zum Ende des Session-Tasks, der
+            # Anruf wurde grusslos beendet und im Log stand nichts.
+            if nur_name:
+                # Weder Argumente noch Ausnahmetext ins Log (kann Inhalte
+                # enthalten), nur Name und Typ.
+                log.error("Tool %s fehlgeschlagen: %s", name, type(exc).__name__)
+                kurz = type(exc).__name__
+            else:
+                log.exception("Tool %s fehlgeschlagen", name)
+                kurz = f"{type(exc).__name__}: {exc}"[:200]
+            result = {"ok": False, "error": kurz}
         else:
-            log.info("Tool-Ergebnis %s: %s", name, result)
+            if nur_name:
+                log.info("Tool-Ergebnis %s (ausgelassen)", name)
+            else:
+                log.info("Tool-Ergebnis %s: %s", name, result)
 
         await self._transport.send(
             json.dumps(

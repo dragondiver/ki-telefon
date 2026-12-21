@@ -179,3 +179,34 @@ async def test_gespraech_ohne_ergebnis_ist_keine_zustellung(tmp_path):
     cm._melde_zustellung(RUECKRUF)
 
     assert q.gemeldet == []
+
+
+# --- Rückruf ohne Abheben (#94) ----------------------------------------------
+
+
+async def test_unbeantworteter_rueckruf_erbt_den_verlauf_des_vorigen_nicht(tmp_path):
+    """Rückruf A wurde vorgelesen, Rückruf B zum selben Thema nicht abgehoben.
+
+    Der Verlauf von A lag noch in _letzter_verlauf, B galt deshalb als
+    zugestellt und wurde nie wieder versucht.
+    """
+    import asyncio
+
+    ergebnis_a = "Die Fahrt dauert etwa 57 Minuten mit dem Regionalexpress ab Stuttgart"
+    rueckruf_a = Rueckruf(task_id=1, beschreibung="Fahrzeit", ergebnis=ergebnis_a)
+    rueckruf_b = Rueckruf(task_id=2, beschreibung="Fahrzeit", ergebnis=ergebnis_a)
+    queue = MerkQueue(tmp_path / "tasks.db")
+    cm = _manager(tmp_path, queue)
+    cm._letzter_verlauf = [
+        ("Rückruf (Berlinerin)", "Hast du 'nen Moment?"),
+        ("Rückruf (Berlinerin)", ergebnis_a),
+    ]
+    # A: wie nach einem vorgelesenen Gespraech
+    cm._melde_zustellung(rueckruf_a)
+    assert queue.gemeldet == [1]
+
+    # B: niemand hebt ab, FakeBell.ring_until_answer liefert False
+    await cm._rueckruf(asyncio.Queue(), rueckruf_b)
+
+    assert cm._bell.until_answer_calls == 1
+    assert queue.gemeldet == [1], "B darf nicht als zugestellt gelten"
