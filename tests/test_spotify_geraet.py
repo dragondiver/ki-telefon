@@ -63,7 +63,7 @@ async def _mixtape(self, client, query):
 
 def test_schema_hat_geraet_mit_vorgabe_evoke():
     geraet = SPOTIFY_PLAY_TOOL_SCHEMA["parameters"]["properties"]["geraet"]
-    assert geraet["enum"] == ["evoke", "anlage"]
+    assert geraet["enum"] == ["evoke", "anlage", "mac"]
     assert "geraet" not in SPOTIFY_PLAY_TOOL_SCHEMA["parameters"]["required"]
     # rundfunk/Elektra holt sich dasselbe Schema über den Werkzeugdienst.
     assert "spotify_play" in FERN_WERKZEUGE

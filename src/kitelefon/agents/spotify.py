@@ -2,8 +2,9 @@
 
 Lädt pro Konto das von scripts/spotify_auth.py erzeugte Refresh-Token, holt
 sich bei Bedarf ein frisches Access-Token und steuert die Wiedergabe auf
-einem Connect-Gerät (Feld `geraet`: Evoke Play als Vorgabe oder die Anlage,
-jeweils per Namensteil gesucht).
+einem Connect-Gerät (Feld `geraet`: Evoke Play als Vorgabe, die Anlage oder der
+Mac). Evoke und Anlage werden per Namensteil gesucht, der Mac auch, wenn sein
+Name gesetzt ist, sonst als einziges Gerät vom Typ Computer.
 
 Kontowahl läuft NICHT über Stimmerkennung, sondern in drei Stufen:
   1. Telefon fragt beim Abheben "Wer ist da?" -> Name fürs Gespräch.
@@ -41,18 +42,21 @@ REPO = Path(__file__).resolve().parents[3]
 ACCOUNT_NAMES = {"1": SPOTIFY_KONTEN[0], "2": SPOTIFY_KONTEN[1]}
 EVOKE_NAME = os.getenv("SPOTIFY_DEVICE_NAME", "Evoke Play")
 ANLAGE_NAME = os.getenv("SPOTIFY_DEVICE_NAME_ANLAGE", "Anlage")
+# Empty means: no name configured, take the only device of type "Computer".
+MAC_NAME = os.getenv("SPOTIFY_DEVICE_NAME_MAC", "").strip()
 KNOWN_ACCOUNTS = list(dict.fromkeys(ACCOUNT_NAMES.values()))
 
 # Das Gerät ist ein Parameter des Werkzeugs, das Konto folgt der Person
 # (telefon-ai#60). Wert des Schema-Felds `geraet` -> Connect-Gerätename, der
-# in find_device per Namensteil gesucht wird. Vorgabe ist der Evoke; die
-# Anlage nur, wenn der Anrufer sie ausdrücklich nennt.
+# in find_device per Namensteil gesucht wird (Mac ohne Namen: per Typ). Vorgabe
+# ist der Evoke; Anlage und Mac nur, wenn der Anrufer sie ausdrücklich nennt.
 STANDARD_GERAET = "evoke"
-GERAETE: dict[str, str] = {"evoke": EVOKE_NAME, "anlage": ANLAGE_NAME}
+GERAETE: dict[str, str] = {"evoke": EVOKE_NAME, "anlage": ANLAGE_NAME, "mac": MAC_NAME}
 # Gesprochene Form für die Ansagen: (Nominativ, Dativ nach "auf").
 _GERAET_WORTE: dict[str, tuple[str, str]] = {
     "evoke": ("der Evoke", "dem Evoke"),
     "anlage": ("die Anlage", "der Anlage"),
+    "mac": ("der Mac", "dem Mac"),
 }
 
 # Gesprochene Namen des Lautsprechers. Seit dem Feld `geraet` gehören sie
@@ -63,6 +67,15 @@ _GERAET_WORTE: dict[str, tuple[str, str]] = {
 # übrig bleibt.
 DEVICE_NAMES: tuple[str, ...] = tuple(
     sorted({EVOKE_NAME, ANLAGE_NAME, "Evoke Play", "Evoke", "Anlage"}, key=len, reverse=True)
+)
+
+# The Mac is only removed as a place ("auf dem Mac"), never as a bare word:
+# "Fleetwood Mac" and "Mac Miller" are names. For the same reason MAC_NAME is
+# not part of DEVICE_NAMES (#121).
+_MAC_ORTSANGABE = re.compile(
+    r"\b(?:auf\s+(?:dem|den|meinem|meinen)|an\s+meinem|am)\s+"
+    r"(?:i?Mac(?:[\s-]?Book)?(?:\s+(?:Pro|Air|mini))?|Rechner|Computer)\b",
+    re.IGNORECASE,
 )
 
 
@@ -92,6 +105,22 @@ def _nichts_gefunden(ack: str) -> dict:
     return {"ok": False, "ack": ack, "hinweis": NICHTS_GEFUNDEN_HINWEIS}
 
 
+class SpotifyMacUnklar(Exception):
+    """Several devices of type "Computer" and no name set: do not guess (#121)."""
+
+    def __init__(self, namen: list[str]) -> None:
+        self.namen = namen
+        super().__init__(f"mehrere Computer: {', '.join(namen)}")
+
+    @property
+    def ack(self) -> str:
+        liste = ", ".join(self.namen[:-1]) + f" und {self.namen[-1]}"
+        return (
+            f"Ich sehe bei Spotify mehrere Computer: {liste}. "
+            "Welcher davon der Mac ist, weiß ich nicht, darum spiele ich nichts."
+        )
+
+
 def _nicht_erreichbar(geraet: str, account: str) -> dict:
     """Das Gerät steht nicht in der Geräteliste dieses Kontos.
 
@@ -105,6 +134,17 @@ def _nicht_erreichbar(geraet: str, account: str) -> dict:
     dass hier kein Rückfall auf Titel- oder Künstlersuche mehr hilft — das
     Gerät fehlt, nicht der Treffer.
     """
+    if geraet == "mac":
+        # The Mac is listed only while its Spotify app is open (measured
+        # 28.12.2026), so the iPhone advice below does not apply.
+        return {
+            "ok": False,
+            "ack": (
+                f"Im Konto von {account.capitalize()} sehe ich den Mac nicht. "
+                "Dafür muss auf dem Mac die Spotify-App geöffnet sein."
+            ),
+            "grund": "geraet",
+        }
     nominativ, dativ = _GERAET_WORTE.get(geraet, _GERAET_WORTE[STANDARD_GERAET])
     satzanfang = nominativ[0].upper() + nominativ[1:]  # capitalize() macht "Die anlage"
     return {
@@ -294,7 +334,7 @@ _WORT = re.compile(r"\w+", re.UNICODE)
 
 def _ohne_geraetenamen(query: str) -> str:
     """Bekannte Lautsprechernamen (samt "auf dem/der/den" davor) aus dem Suchbegriff entfernen."""
-    text = query
+    text = _MAC_ORTSANGABE.sub(" ", query)
     for name in DEVICE_NAMES:
         muster = re.compile(
             r"(?:\b(?:auf|am|im)\s+(?:dem|der|den|die|das)?\s*)?\b" + re.escape(name) + r"\b",
@@ -635,15 +675,22 @@ class SpotifyAccount:
             f"{API}/me/player/devices", headers=await self._headers(client), timeout=15
         )
         r.raise_for_status()
-        for d in r.json().get("devices", []):
-            if name.lower() in d["name"].lower():
-                return d["id"]
+        devices = r.json().get("devices", [])
+        if name:
+            treffer = [d for d in devices if name.lower() in d["name"].lower()]
+        else:
+            treffer = [d for d in devices if str(d.get("type", "")).lower() == "computer"]
+            if len(treffer) > 1:
+                log.warning("[%s] several computers, none chosen: %s", self.account, treffer)
+                raise SpotifyMacUnklar([d["name"] for d in treffer])
+        if treffer:
+            return treffer[0]["id"]
         # Je Konto stehen nur die Geräte in der Liste, die es zuletzt selbst
         # angesprochen hat (gemessen 16.09.2026, telefon-ai#60).
         log.warning(
             "[%s] device '%s' not found. Gerät an, im WLAN, von diesem Konto zuletzt benutzt?",
             self.account,
-            name,
+            name or "type Computer",
         )
         return None
 
@@ -699,7 +746,7 @@ class SpotifyAccount:
             log.error("play failed: %s %s", r.status_code, r.text)
             return False
         await self._verify_playback(client, context_uri=context_uri, device_name=device_name)
-        log.info("[%s] playing %s on %s", self.account, context_uri, device_name)
+        log.info("[%s] playing %s on %s", self.account, context_uri, device_name or "Mac")
         return True
 
     async def _verify_playback(
@@ -814,7 +861,7 @@ class SpotifyAccount:
             log.error("play failed: %s %s", r.status_code, r.text)
             return False
         await self._verify_playback(client, uris=uris, device_name=device_name)
-        log.info("[%s] playing %s on %s", self.account, uris, device_name)
+        log.info("[%s] playing %s on %s", self.account, uris, device_name or "Mac")
         return True
 
     async def search_tracks(self, client: httpx.AsyncClient, query: str) -> list[dict]:
@@ -1306,6 +1353,14 @@ async def _play_mix(thema: str, roh: object, wer: str, geraet: str = STANDARD_GE
 
 async def handle_spotify_play(args: dict) -> dict:
     """Realtime-Tool-Handler. Gibt {ok, ack} zurück (ack = vorlesbarer Text)."""
+    try:
+        return await _spotify_play(args)
+    except SpotifyMacUnklar as exc:
+        # Raised by find_device below every kind and fallback; one place answers.
+        return {"ok": False, "ack": exc.ack, "grund": "geraet"}
+
+
+async def _spotify_play(args: dict) -> dict:
     roh = (args.get("playlist") or args.get("query") or "").strip()
     wer = (args.get("wer") or "").strip()
     kind = (args.get("kind") or "playlist").strip().lower()
@@ -1315,7 +1370,7 @@ async def handle_spotify_play(args: dict) -> dict:
     if not roh and kind != "mix":
         return {"ok": False, "ack": "Was soll ich spielen?"}
     if geraet not in GERAETE:
-        # Das Schema erlaubt nur evoke|anlage. Alles andere ist ein Fehler
+        # Das Schema erlaubt nur evoke|anlage|mac. Alles andere ist ein Fehler
         # des Aufrufers — nicht stillschweigend auf den Evoke umbiegen.
         return {"ok": False, "ack": f"Ein Gerät '{geraet}' kenne ich nicht."}
 
@@ -1337,11 +1392,14 @@ async def handle_spotify_play(args: dict) -> dict:
     # Daylist, Discover Weekly, Release Radar: fuer Drittanbieter seit Nov
     # 2024 unerreichbar — nicht suchen, nicht raten (telefon-ai#66).
     if any(name in wanted.lower() for name in ALGORITHMIC_PLAYLISTS):
+        # "nur in der eigenen App, nicht auf dem Mac" would be wrong: the Mac
+        # runs that app.
+        wo_nicht = "übers Telefon" if geraet == "mac" else _auf_dem(geraet)
         return {
             "ok": False,
             "ack": (
                 f"Die Playlist '{wanted}' kann Spotify nur in der eigenen App starten, "
-                f"nicht {_auf_dem(geraet)}. Soll ich stattdessen etwas anderes spielen?"
+                f"nicht {wo_nicht}. Soll ich stattdessen etwas anderes spielen?"
             ),
         }
 
