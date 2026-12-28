@@ -62,6 +62,21 @@ EINHEITEN = (
     "handvoll",
 )
 UNITS = Literal[EINHEITEN]  # type: ignore[valid-type]
+# Copy of INGREDIENT_CATEGORIES in mise-en-place (src/lib/categories.ts), keep in
+# sync by hand. The server stores anything else as "Sonstiges".
+CATEGORIES = (
+    "Obst & Gemüse",
+    "Fleisch & Fisch",
+    "Milchprodukte & Eier",
+    "Brot & Backwaren",
+    "Nudeln, Reis & Getreide",
+    "Konserven & Fertigprodukte",
+    "Gewürze & Kräuter",
+    "Öle & Essig",
+    "Tiefkühl",
+    "Getränke",
+    "Sonstiges",
+)
 MAX_SERVINGS = 100
 # Wie RECIPE_LIMITS in mise-en-place (src/lib/validators.ts), von Hand
 # mitzuziehen. Was darueber liegt, wird gekuerzt: die API antwortete mit 400,
@@ -110,11 +125,22 @@ Schritt = Annotated[str, _text(MAX_STEP_LENGTH)]
 Tag = Annotated[str, _text(MAX_TAG_LENGTH)]
 
 
+def _known_category(value):
+    """An unknown category must not reject the whole recipe."""
+    return value if value in CATEGORIES else "Sonstiges"
+
+
+Category = Annotated[
+    Literal[CATEGORIES],  # type: ignore[valid-type]
+    BeforeValidator(_known_category),
+]
+
+
 class Ingredient(BaseModel):
     name: Annotated[str, _text(MAX_INGREDIENT_NAME_LENGTH)] = Field(..., min_length=1)
     amount: float = Field(default=1, ge=0)
     unit: UNITS = "stueck"
-    category: str = "Sonstiges"
+    category: Category = "Sonstiges"
 
 
 class Recipe(BaseModel):
@@ -277,7 +303,9 @@ def _aenderungs_prompt(recipe: Recipe, change: str) -> str:
         f"Ändere es so: {change}\n\n"
         "Gib das vollständige geänderte Rezept zurück, nicht nur die Änderung. "
         "Behalte alles bei, was der Änderungswunsch nicht betrifft — "
-        "insbesondere den Titel, sofern die Änderung ihn nicht unpassend macht."
+        "insbesondere den Titel, sofern die Änderung ihn nicht unpassend macht. "
+        "Soll die Beschreibung oder eine Zeitangabe entfallen, setze das Feld "
+        "ausdrücklich auf null. Sollen alle Stichworte weg, gib tags als leere Liste an."
     )
 
 
@@ -323,6 +351,40 @@ def _payload(recipe: Recipe) -> dict:
         "language": "de",
     }
     return {k: v for k, v in payload.items() if v is not None}
+
+
+# Optional in the output schema, so the model may leave them out when it rewrites
+# a recipe. Recipe field -> key in the API payload.
+_KEPT_IF_OMITTED = {
+    "description": "description",
+    "prep_time_minutes": "prepTime",
+    "cook_time_minutes": "cookTime",
+    "servings": "servings",
+    "tags": "tags",
+}
+
+
+def _apply_change(neu: Recipe, basis: Recipe) -> tuple[Recipe, dict]:
+    """The recipe after a change to `basis`, and the body for the PUT.
+
+    A field the model did not name keeps its value and is not sent. `null` is
+    sent only for a field that had a value and was explicitly set to null;
+    mise-en-place reads that as "clear it" (mise-en-place#403).
+    """
+    named = neu.model_fields_set  # read before model_copy, which adds to it
+    kept = {
+        field: getattr(basis, field)
+        for field in _KEPT_IF_OMITTED
+        if field not in named and getattr(basis, field) != getattr(neu, field)
+    }
+    merged = neu.model_copy(update=kept) if kept else neu
+    body = _payload(merged)
+    for field, key in _KEPT_IF_OMITTED.items():
+        if field not in named:
+            body.pop(key, None)
+        elif getattr(neu, field) is None and getattr(basis, field) is not None:
+            body[key] = None
+    return merged, body
 
 
 def _mise_en_place() -> tuple[str, str] | None:
@@ -403,6 +465,7 @@ async def handle_modify_recipe(args: dict, transport=None, aufrufer: str = TELEF
             "ack": "Das Ändern hat nicht geklappt, die KI antwortet nicht.",
             "error": str(exc),
         }
+    neu, put_body = _apply_change(neu, basis)
 
     # Noch nicht gespeichert: nur den Entwurf ersetzen, nichts hochladen.
     if stand.draft is basis:
@@ -428,7 +491,7 @@ async def handle_modify_recipe(args: dict, transport=None, aufrufer: str = TELEF
             r = await client.put(
                 f"{base_url}/api/agent/recipes/{recipe_id}",
                 headers={"Authorization": f"Bearer {secret}"},
-                json=_payload(neu),
+                json=put_body,
             )
     except httpx.HTTPError as exc:
         return {"ok": False, "ack": "Mise-en-Place antwortet gerade nicht.", "error": str(exc)}
