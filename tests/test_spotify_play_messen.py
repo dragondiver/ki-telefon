@@ -438,3 +438,156 @@ async def test_tote_shortcut_ids_werden_geloggt(monkeypatch, tmp_path, caplog):
     assert "daylist" in meldungen and "tot" in meldungen
     assert "kaputt" in meldungen
     assert "mixtape 1" not in meldungen
+
+
+# --- #119: a refused play call is not an unknown device ------------------
+
+_ECHTER_CLIENT = httpx.AsyncClient
+
+
+def _refusing_spotify(monkeypatch, status: int, playlists: dict[str, str]) -> list[str]:
+    """Spotify that finds everything and answers the play call with `status`.
+
+    `playlists` maps an account to the URI of its "Mixtape". Returns the search
+    types requested, to show that no further search follows the refusal.
+    """
+    searches: list[str] = []
+    song = {"uri": "spotify:track:a", "name": "Mixtape", "artists": [{"name": "Mixtape"}]}
+    band = {"uri": "spotify:artist:a", "name": "Mixtape"}
+
+    async def access(self, client):
+        return self.account
+
+    monkeypatch.setattr(SpotifyAccount, "_access", access)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith("/me/playlists"):
+            uri = playlists.get(request.headers["Authorization"].removeprefix("Bearer "))
+            items = [{"name": "Mixtape", "uri": uri}] if uri else []
+            return httpx.Response(200, json={"items": items})
+        if path.endswith("/search"):
+            searches.append(request.url.params["type"])
+            return httpx.Response(
+                200, json={"tracks": {"items": [song]}, "artists": {"items": [band]}}
+            )
+        if path.endswith("/me/player/devices"):
+            return httpx.Response(200, json={"devices": [{"id": "dev1", "name": "Evoke Play"}]})
+        if path.endswith("/me/player/play"):
+            return httpx.Response(status)
+        raise AssertionError(f"unexpected: {request.method} {path}")
+
+    monkeypatch.setattr(
+        spotify.httpx,
+        "AsyncClient",
+        lambda *a, **kw: _ECHTER_CLIENT(transport=httpx.MockTransport(handler)),
+    )
+    return searches
+
+
+_MIX = {"kind": "mix", "titel": [{"titel": "Mixtape", "kuenstler": "Mixtape"}]}
+_PATHS = {
+    "artist": ({"playlist": "Mixtape", "kind": "artist"}, {}),
+    "track": ({"playlist": "Mixtape", "kind": "track"}, {}),
+    "mix": ({"playlist": "Theme", **_MIX}, {}),
+    "playlist-with-wer": (
+        {"playlist": "Mixtape", "wer": "florian"},
+        {"florian": "spotify:playlist:a"},
+    ),
+    "playlist-one-hit": ({"playlist": "Mixtape"}, {"paula": "spotify:playlist:a"}),
+}
+
+
+@pytest.mark.parametrize("status", [403, 429, 502])
+@pytest.mark.parametrize("path", list(_PATHS))
+async def test_refused_play_call_gets_its_own_message(monkeypatch, path, status):
+    args, playlists = _PATHS[path]
+    monkeypatch.setattr(spotify, "ACCOUNT_NAMES", {"1": "florian", "2": "paula"})
+    _refusing_spotify(monkeypatch, status, playlists)
+
+    result = await handle_spotify_play(args)
+
+    assert result["ok"] is False
+    assert "kennt das Konto" not in result["ack"] and "iPhone" not in result["ack"]
+    assert ("zu viele Anfragen" in result["ack"]) is (status == 429)
+    assert ("abgelehnt" in result["ack"]) is (status != 429)
+
+
+@pytest.mark.parametrize(
+    "args", [{"playlist": "Mixtape"}, {"playlist": "Mixtape", "wer": "florian"}]
+)
+async def test_refused_track_ends_the_fallback_chain(monkeypatch, args):
+    """No playlist of that name, the track fallback is refused: no artist search."""
+    searches = _refusing_spotify(monkeypatch, 429, {})
+
+    result = await handle_spotify_play(args)
+
+    assert "zu viele Anfragen" in result["ack"]
+    assert searches == ["track"]
+
+
+# --- #127: content right, device wrong -----------------------------------
+
+
+def _on_device(uri: str, device_id: str) -> httpx.Response:
+    return httpx.Response(
+        200,
+        json={"context": {"uri": uri}, "device": {"id": device_id, "name": f"name of {device_id}"}},
+    )
+
+
+async def _play_and_log(caplog, answers: list[httpx.Response]) -> list[str]:
+    caplog.set_level("WARNING", logger="kitelefon.agents.spotify")
+    acct, client = _konto(_player_handler(answers, []))
+    async with client:
+        assert await acct.play_context(client, "spotify:playlist:x") is True
+    return [r.getMessage() for r in caplog.records if "anderes Gerät" in r.getMessage()]
+
+
+async def test_wrong_device_is_logged_and_still_a_success(caplog):
+    warnings = await _play_and_log(caplog, [_on_device("spotify:playlist:x", "other")])
+
+    assert len(warnings) == 1
+    assert "dev1" in warnings[0] and "name of other (other)" in warnings[0]
+
+
+async def test_device_that_follows_later_is_not_logged(caplog):
+    answers = [
+        _on_device("spotify:playlist:x", "other"),
+        _on_device("spotify:playlist:x", "dev1"),
+    ]
+
+    assert await _play_and_log(caplog, answers) == []
+
+
+@pytest.mark.parametrize(
+    "later", [httpx.Response(204), httpx.Response(429), _on_device("spotify:playlist:y", "dev1")]
+)
+async def test_wrong_device_stays_a_success_if_a_later_read_fails(caplog, later):
+    answers = [_on_device("spotify:playlist:x", "other"), later]
+
+    assert len(await _play_and_log(caplog, answers)) == 1
+
+
+# --- #120: filler words prove nothing ------------------------------------
+
+
+@pytest.mark.parametrize(
+    "wish, candidate, matches",
+    [
+        ("The Rolling Stones", "The Beatles", False),
+        ("Die Toten Hosen", "Die Prinzen", False),
+        ("Die Ärzte", "Die", False),
+        ("Walk on the Wild Side", "On", False),
+        ("The The", "The Beatles", False),
+        ("The The", "The The", True),
+        ("Die Ärzte", "Die Ärzte", True),
+        ("Die Aerzte", "Die Ärzte", True),
+        ("The Who", "The Who", True),
+        ("Joe", "Joe Cocker", True),
+        ("AC/DC", "AC/DC", True),
+        ("T.N.T.", "TNT", True),
+    ],
+)
+def test_filler_words_alone_do_not_match(wish, candidate, matches):
+    assert spotify._passt_zum_wunsch(wish, candidate) is matches

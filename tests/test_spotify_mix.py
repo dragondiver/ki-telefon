@@ -518,3 +518,53 @@ def test_gattungswoerter_allein_machen_keinen_kuenstler():
     items = [track("x", "Lied", "Vienna Chamber Orchestra")]
 
     assert _passender_treffer("Lied", "Berlin Chamber Orchestra", items) is None
+
+
+# --- #124: classical titles, as Spotify returned them on 28.12.2026 ------
+
+
+@pytest.mark.parametrize(
+    "wish, found",
+    [
+        ("Symphony No. 5", "Beethoven: Symphony No. 5 in C Minor, Op. 67: I. Allegro con brio"),
+        ("Piano Concerto No. 21", "Piano Concerto No. 21 in C Major, K. 467: II. Andante"),
+        ("Klavierkonzert Nr. 21", "Klavierkonzert Nr. 21 C-Dur KV 467: II. Andante"),
+        ("Klavierkonzert Nr. 21", "Klavierkonzert Nr. 21 - II. Adagio"),
+        ("Klavierkonzert Nr. 21", "Klavierkonzert Nr. 21 in C-Dur, K. 467: II. Andante"),
+        (
+            "The Four Seasons - Spring",
+            "The Four Seasons - Violin Concerto in E Major, Op. 8 No. 1, "
+            'RV 269 "Spring": I. Allegro',
+        ),
+        ("Nocturne No. 2", "Nocturne No. 2 in E-Flat Major, Op. 9 No. 2"),
+        ("Nocturne No. 2", "Nocturne in E-Flat Major, Op. 9 No. 2"),
+        ("Cello Suite No. 1", "Bach: Cello Suite No. 1 in G Major, BWV 1007: 1. Prélude"),
+        ("Piano Concerto No. 21 Andante", "Piano Concerto No. 21 in C Major, K. 467: II. Andante"),
+        ("Piano Concerto K. 467", "Piano Concerto No. 21 in C Major, K. 467: II. Andante"),
+        ("Air", "J.S. Bach: Air, BWV 1068"),
+    ],
+)
+def test_classical_title_is_accepted(wish, found):
+    items = [track("x", found, "Band")]
+
+    assert _passender_treffer(wish, "Band", items) == items[0]
+
+
+@pytest.mark.parametrize(
+    "wish, found",
+    [
+        ("Symphony No. 5", "Beethoven: Symphony No. 9 in D Minor, Op. 125: I. Allegro"),
+        # A 5 in the catalogue or movement number is not "No. 5".
+        ("Symphony No. 5", "Symphony No. 9 in D Minor, Op. 5"),
+        ("Symphony No. 5", "Symphony No. 9 in D Minor, K. 5: V. Presto"),
+        ("Symphony No. 5", "Dvořák: Symphony No. 9 in E Minor, Op. 95 No. 5: 5. Largo"),
+        ("Symphony No. 5 in D Minor", "Symphony No. 5 in C Minor, Op. 67"),
+        ("Symphony No. 5: II. Andante", "Symphony No. 5 in C Minor, Op. 67: I. Allegro"),
+        ("Piano Concerto No. 21 Andante", "Piano Concerto No. 21 in C Major, K. 467: I. Allegro"),
+        ("Piano Concerto K. 466", "Piano Concerto No. 21 in C Major, K. 467: II. Andante"),
+        ("The Four Seasons - Winter", 'The Four Seasons - Concerto, RV 269 "Spring": I. Allegro'),
+        ("Impossible", "Great Big Mission: Impossible"),
+    ],
+)
+def test_other_classical_work_is_rejected(wish, found):
+    assert _passender_treffer(wish, "Band", [track("x", found, "Band")]) is None
