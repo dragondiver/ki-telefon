@@ -1152,7 +1152,7 @@ async def test_put_sends_null_for_a_removed_field(monkeypatch, feld, schluessel,
 @pytest.mark.asyncio
 async def test_put_leaves_out_omitted_fields_and_keeps_their_values(monkeypatch):
     ergebnis, body, gemerkt = await _aendern_per_put(monkeypatch, _voll(), _antwort_des_modells())
-    assert set(body) == {"title", "ingredients", "instructions"}
+    assert set(body) == {"title"}
     assert gemerkt.model_dump() == _voll().model_dump()
     assert ergebnis["portionen"] == 6
 
@@ -1303,9 +1303,33 @@ async def _aendern(transport, change="mit Minze"):
     return await handle_modify_recipe({"change": change}, transport=transport)
 
 
+def _modell(monkeypatch, **aenderung):
+    """A model that returns what it was given, with the given fields replaced."""
+    recipes._stand("telefon").saved = ("abc-123", baue_rezept())
+    prompts = []
+
+    async def fake(query: str) -> Recipe:
+        prompts.append(query)
+        roh = json.loads(query.split("als JSON:\n\n", 1)[1].split("\n\nÄndere es so:", 1)[0])
+        for feld, wert in aenderung.items():
+            roh[feld] = wert(roh[feld]) if callable(wert) else wert
+        return Recipe.model_validate(roh)
+
+    monkeypatch.setattr(recipes, "_generate_recipe", fake)
+    return prompts
+
+
+def _mehr_minze(zutaten):
+    return [*zutaten, {"name": "Minze", "amount": 1, "unit": "bund"}]
+
+
+def _noch_ein_schritt(schritte):
+    return [*schritte, "Mit Minze bestreuen"]
+
+
 @pytest.mark.asyncio
 async def test_changes_made_in_the_app_survive_a_change_by_phone(monkeypatch):
-    prompts = _gespeichert(monkeypatch)
+    prompts = _modell(monkeypatch, ingredients=_mehr_minze)
     anfragen, transport = _app()
 
     ergebnis = await _aendern(transport)
@@ -1323,9 +1347,45 @@ async def test_changes_made_in_the_app_survive_a_change_by_phone(monkeypatch):
     assert body["ingredients"] == [
         {"name": "Couscous", "amount": 100.0, "unit": "g", "category": "Sonstiges"},
         {"name": "Aubergine", "amount": 0.5, "unit": "kg", "category": "Obst & Gemüse"},
+        {"name": "Minze", "amount": 1.0, "unit": "bund", "category": "Sonstiges"},
     ]
     # Omitted fields stay as they are on the server.
-    assert not {"source", "language", "imageUrl", "rating", "components", "sourceUrl"} & set(body)
+    omitted = {"instructions", "source", "language", "imageUrl", "rating", "components"}
+    assert not omitted & set(body)
+
+
+@pytest.mark.asyncio
+async def test_unchanged_ingredients_and_steps_are_not_sent(monkeypatch):
+    _modell(monkeypatch, title="Couscous für alle", servings=8)
+    # Stored with spaces around a name: the server trims before comparing.
+    app = _in_der_app_geaendert()
+    app["ingredients"][0]["ingredient"]["name"] = " Couscous "
+    anfragen, transport = _app(get_body=app)
+
+    assert (await _aendern(transport))["ok"] is True
+
+    body = json.loads(anfragen[1].content)
+    assert body["title"] == "Couscous für alle" and body["servings"] == 8
+    assert "ingredients" not in body and "instructions" not in body
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "aenderung, gesendet",
+    [
+        (lambda z: [{**z[0], "amount": 200}, z[1]], "ingredients"),
+        (lambda z: [{**z[0], "unit": "kg"}, z[1]], "ingredients"),
+        (lambda z: z[::-1], "ingredients"),
+    ],
+)
+async def test_changed_amount_unit_or_order_is_sent(monkeypatch, aenderung, gesendet):
+    _modell(monkeypatch, ingredients=aenderung)
+    anfragen, transport = _app()
+
+    await _aendern(transport)
+
+    body = json.loads(anfragen[1].content)
+    assert gesendet in body and "instructions" not in body
 
 
 @pytest.mark.asyncio
@@ -1407,13 +1467,6 @@ async def test_recipe_deleted_in_the_app_is_not_created_again(monkeypatch, get_s
 @pytest.mark.parametrize(
     "felder",
     [
-        {"components": [{"name": "Soße", "ingredients": [], "instructions": ["Rühren"]}]},
-        {
-            "components": [
-                {"name": "Teig", "ingredients": [], "instructions": ["a"]},
-                {"name": "Belag", "ingredients": [], "instructions": ["b"]},
-            ]
-        },
         {"title": "x" * 201},
         {"instructions": []},
     ],
@@ -1428,13 +1481,77 @@ async def test_recipe_that_would_lose_something_is_left_to_the_app(monkeypatch, 
     assert [r.method for r in anfragen] == ["GET"] and prompts == []
 
 
+def _reiter(schritte=("Quellen lassen",), zutaten=("Couscous",)):
+    return {
+        "name": "Reiter",
+        "ingredients": [{"name": n, "amount": 1, "unit": "g"} for n in zutaten],
+        "instructions": list(schritte),
+    }
+
+
+# Every ingredient and step of these tabs is also in the flat lists.
+_GEDECKT = [
+    _reiter((" Quellen lassen ", "Anbraten"), ("couscous ",)),
+    _reiter(("Mischen",), ("AUBERGINE",)),
+]
+# A menu import: `instructions` holds the first course only.
+_MENUE = [_reiter(), _reiter(("Sahne schlagen",), ("Aubergine",))]
+_ZUTAT_FEHLT = [_reiter(), _reiter(("Mischen",), ("Sahne",))]
+
+
 @pytest.mark.asyncio
-async def test_empty_component_list_is_not_a_tab(monkeypatch):
-    _gespeichert(monkeypatch)
-    anfragen, transport = _app(get_body=_in_der_app_geaendert(components=[]))
+@pytest.mark.parametrize("komponenten", [[], _GEDECKT])
+@pytest.mark.parametrize(
+    "aenderung", [{"ingredients": _mehr_minze}, {"instructions": _noch_ein_schritt}]
+)
+async def test_recipe_with_tabs_is_changed_like_any_other(monkeypatch, komponenten, aenderung):
+    _modell(monkeypatch, **aenderung)
+    anfragen, transport = _app(get_body=_in_der_app_geaendert(components=komponenten))
 
     assert (await _aendern(transport))["ok"] is True
+
     assert [r.method for r in anfragen] == ["GET", "PUT"]
+    assert "components" not in json.loads(anfragen[1].content)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("komponenten", [_MENUE, _ZUTAT_FEHLT])
+@pytest.mark.parametrize(
+    "aenderung", [{"ingredients": _mehr_minze}, {"instructions": _noch_ein_schritt}]
+)
+async def test_menu_recipe_keeps_its_ingredients_and_steps(monkeypatch, komponenten, aenderung):
+    _modell(monkeypatch, **aenderung)
+    vorher = recipes._stand("telefon").saved
+    anfragen, transport = _app(get_body=_in_der_app_geaendert(components=komponenten))
+
+    ergebnis = await _aendern(transport)
+
+    assert ergebnis == {
+        "ok": False,
+        "ack": "Dieses Rezept besteht aus mehreren Gängen, das kann ich nicht ändern.",
+    }
+    assert [r.method for r in anfragen] == ["GET"]
+    assert recipes._stand("telefon").saved is vorher
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "aenderung",
+    [
+        {"title": "Menü am Sonntag"},
+        {"description": None},
+        {"prep_time_minutes": 45, "cook_time_minutes": 90},
+        {"servings": 2},
+    ],
+)
+async def test_menu_recipe_allows_changes_outside_ingredients_and_steps(monkeypatch, aenderung):
+    _modell(monkeypatch, **aenderung)
+    anfragen, transport = _app(get_body=_in_der_app_geaendert(components=_MENUE))
+
+    assert (await _aendern(transport))["ok"] is True
+
+    body = json.loads(anfragen[1].content)
+    assert not {"ingredients", "instructions", "components"} & set(body)
 
 
 # --- read_recipe: ingredients per tab, amount 0 (#135) ----------------------

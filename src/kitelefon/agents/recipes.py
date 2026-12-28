@@ -366,10 +366,16 @@ _KEPT_IF_OMITTED = {
 }
 
 
+def _zutaten_vergleich(rezept: Recipe) -> list[tuple[str, float, str]]:
+    return [(z.name.strip(), z.amount, z.unit) for z in rezept.ingredients]
+
+
 def _apply_change(neu: Recipe, basis: Recipe) -> tuple[Recipe, dict]:
     """The recipe after a change to `basis`, and the body for the PUT.
 
-    A field the model did not name keeps its value and is not sent. `null` is
+    A field the model did not name keeps its value and is not sent. Ingredients
+    and steps are not sent if they equal those of `basis`, compared as
+    mise-en-place does (sameContent): then it leaves the tabs alone. `null` is
     sent only for a field that had a value and was explicitly set to null;
     mise-en-place reads that as "clear it" (mise-en-place#403).
     """
@@ -383,6 +389,10 @@ def _apply_change(neu: Recipe, basis: Recipe) -> tuple[Recipe, dict]:
     body = _payload(merged)
     # Set when the recipe is created. A change must not overwrite what the app holds.
     del body["source"], body["language"]
+    if _zutaten_vergleich(merged) == _zutaten_vergleich(basis):
+        del body["ingredients"]
+    if merged.instructions == basis.instructions:
+        del body["instructions"]
     for field, key in _KEPT_IF_OMITTED.items():
         if field not in named:
             body.pop(key, None)
@@ -457,6 +467,29 @@ _NICHT_GELESEN = (
 )
 
 
+_MEHRERE_GAENGE = {
+    "ok": False,
+    "ack": "Dieses Rezept besteht aus mehreren Gängen, das kann ich nicht ändern.",
+}
+
+
+def _nur_in_reitern(komponenten, rezept: Recipe) -> bool:
+    """Whether a tab holds a step or ingredient that the flat lists lack.
+
+    A menu import keeps only the steps of the first course in `instructions`.
+    Changing ingredients or steps would empty the tabs and lose the rest.
+    """
+    schritte = {s.strip() for s in rezept.instructions}
+    namen = {z.name.strip().casefold() for z in rezept.ingredients}
+    for k in komponenten or []:
+        if any(s not in schritte for s in _schritte_sauber(k.get("instructions"))):
+            return True
+        for name, _, _ in _zutaten_komponente(k.get("ingredients")):
+            if str(name or "").strip() and str(name).strip().casefold() not in namen:
+                return True
+    return False
+
+
 class _NurInDerApp(Exception):
     """The stored recipe cannot be written back from here without losing something."""
 
@@ -464,13 +497,11 @@ class _NurInDerApp(Exception):
 def _rezept_aus_api(daten: dict) -> Recipe:
     """The answer of GET /api/agent/recipes/[id] as a Recipe, without loss.
 
+    The tabs (`components`) are not part of it, see _nur_in_reitern.
+
     KeyError, TypeError or ValueError mean an unusable answer. _NurInDerApp
     means a valid recipe that `Recipe` or the PUT cannot carry completely.
     """
-    # A PUT with changed ingredients or steps and without `components` makes
-    # mise-en-place drop the tabs (mise-en-place#379), and Recipe has none.
-    if daten["components"] not in (None, []):
-        raise _NurInDerApp("components")
     felder = {
         "title": daten["title"],
         "description": daten["description"],
@@ -506,8 +537,14 @@ def _rezept_aus_api(daten: dict) -> Recipe:
     return rezept
 
 
-async def _gespeicherten_stand_lesen(stand: _Stand, transport) -> tuple[Recipe | None, dict | None]:
-    """The saved recipe as mise-en-place has it now, or (None, result for the caller)."""
+async def _gespeicherten_stand_lesen(
+    stand: _Stand, transport
+) -> tuple[Recipe | None, bool, dict | None]:
+    """The saved recipe as mise-en-place has it now.
+
+    Returns (recipe, whether its tabs hold more than the flat lists, None), or
+    (None, False, result for the caller).
+    """
     vorher = stand.saved
     assert vorher is not None
     daten, fehler = await _kochbuch_get(
@@ -517,18 +554,19 @@ async def _gespeicherten_stand_lesen(stand: _Stand, transport) -> tuple[Recipe |
         if fehler["ack"] == _NICHT_IM_KOCHBUCH:
             if stand.saved is vorher:
                 stand.saved = None
-            return None, dict(_GELOESCHT)
+            return None, False, dict(_GELOESCHT)
         if "error" not in fehler:  # not configured
-            return None, fehler
-        return None, {**fehler, "ack": _NICHT_GELESEN}
+            return None, False, fehler
+        return None, False, {**fehler, "ack": _NICHT_GELESEN}
     try:
-        return _rezept_aus_api(daten), None
+        rezept = _rezept_aus_api(daten)
+        return rezept, _nur_in_reitern(daten["components"], rezept), None
     except _NurInDerApp as exc:
         log.info("recipe %s only editable in the app: %s", vorher[0], exc)
-        return None, dict(_NUR_IN_DER_APP)
-    except (KeyError, TypeError, ValueError) as exc:
+        return None, False, dict(_NUR_IN_DER_APP)
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
         log.error("recipe %s: unusable answer: %r", vorher[0], exc)
-        return None, {"ok": False, "ack": _NICHT_GELESEN, "error": "unerwartete Antwort"}
+        return None, False, {"ok": False, "ack": _NICHT_GELESEN, "error": "unerwartete Antwort"}
 
 
 async def handle_modify_recipe(args: dict, transport=None, aufrufer: str = TELEFON) -> dict:
@@ -544,11 +582,12 @@ async def handle_modify_recipe(args: dict, transport=None, aufrufer: str = TELEF
     # Stand merken: während Lesen und Generierung (Sekunden) kann verworfen oder
     # bestätigt werden. Nach dem await prüfen wir gegen diesen Stand.
     vorher = None
+    mehrere_gaenge = False
     if stand.draft is not None:
         basis = stand.draft
     else:
         vorher = stand.saved
-        basis, fehler = await _gespeicherten_stand_lesen(stand, transport)
+        basis, mehrere_gaenge, fehler = await _gespeicherten_stand_lesen(stand, transport)
         if fehler:
             return fehler
     try:
@@ -577,6 +616,9 @@ async def handle_modify_recipe(args: dict, transport=None, aufrufer: str = TELEF
         vorher = stand.saved
     elif stand.saved is not vorher:
         return dict(_VERSCHWUNDEN)
+
+    if mehrere_gaenge and ("ingredients" in put_body or "instructions" in put_body):
+        return dict(_MEHRERE_GAENGE)
 
     recipe_id = vorher[0]
     ziel = _mise_en_place()

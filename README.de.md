@@ -234,7 +234,9 @@ wird sie nicht versucht.
   `POST /api/agent/recipes` — Mise-en-Place ergänzt Nährwerte fire-and-forget.
   Ein späteres `modify_recipe` liest das Rezept zuerst zurück
   (`GET /api/agent/recipes/{id}`), damit Änderungen aus der App erhalten
-  bleiben. Ein Rezept mit Komponenten (Reitern) lässt sich nur in der App ändern.
+  bleiben. Zutaten und Schritte gehen nur mit, wenn sie sich geändert haben. Bei
+  einem Menürezept, dessen Reiter mehr enthalten als die flachen Listen, ändert
+  das Telefon sie nicht.
 - **Kochbuch durchsuchen:** `search_recipes` (`GET /api/agent/recipes`, Suchtext
   und Filter `quick`, `proteinRich`, `fiberRich`), `similar_recipes`
   (`/{id}/similar`) und `read_recipe` (`/{id}`, bei Fragen nach Zutaten, Mengen oder Schritten und
