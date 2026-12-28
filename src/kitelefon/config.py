@@ -101,9 +101,9 @@ class Settings(BaseSettings):
     # Empfaenger der Auswertungsmail. Steht nur in der .env (#149). Leer =
     # Camille meldet "Kurs nicht erreichbar", statt still zu scheitern.
     sprachkurs_lernende: str = ""
-    # Auswertungs-Task in die Remote-Queue stellen. Bleibt aus, bis
-    # Plan 3 die konsument-Spalte und die Filter im heim-agent liefert —
-    # vorher wuerde dessen Worker unsere Tasks wegschnappen.
+    # Queue an evaluation task after each course session (konsument="sprachkurs").
+    # heim-agent has the konsument column and filters the queue by it, so its
+    # worker does not take these tasks. Off by default; enable it in .env.
     sprachkurs_enqueue: bool = False
     # Offline-Netz (Spec §6): letzter Kontextblock als Datei, damit ein
     # Netzausfall beim Abheben nicht die Fehleransage bedeutet.

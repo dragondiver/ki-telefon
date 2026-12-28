@@ -52,7 +52,7 @@ ohne die Gruppe entfernt es wieder. `uv run` entfernt es nicht.
 | „Brötchen auf die Einkaufsliste, sechs Stück."          | Landet sofort in Mise-en-Place.                                    |
 | „Schlag mir was für Pasta mit Spinat vor."              | Claude generiert ein vollständiges Rezept, KI liest die Zusammen­fassung vor. „Mit Knoblauch" → verfeinert. „Ja, speicher" → in Mise-en-Place. |
 | „Hab ich ein Rezept mit Aubergine?"                     | `search_recipes` fragt das Kochbuch in Mise-en-Place, nennt höchstens drei Treffer mit Titel und Zeit. `similar_recipes` und `read_recipe` folgen auf Nachfrage. |
-| „Erinnere mich morgen früh ans Brot, per Email an X."   | In die lokale SQLite-Queue → asynchroner Agent (Phase 2).          |
+| „Erinnere mich morgen früh ans Brot, per Email an X."   | In die Aufgaben-Queue. `heim-agent` holt sie dort ab.              |
 
 Auf dem Mac als Entwicklungsmaschine: Leertaste = Hörer ab/auflegen,
 1–9 = Rolle. Auf dem Pi: echter Gabelschalter und echte Wählscheibe.
@@ -69,7 +69,8 @@ Auf dem Mac als Entwicklungsmaschine: Leertaste = Hörer ab/auflegen,
   `KITELEFON_PLATFORM=mac|pi` schaltet.
 - **Live-Tools laufen synchron im Gespräch** (Musik, Einkaufsliste, Rezepte
   generieren + speichern). **Lange Aufgaben werden via `delegate_task` in
-  SQLite-Queue** geschrieben — Phase-2-Agenten holen sie dort ab.
+  die Aufgaben-Queue geschrieben** (Postgres, SQLite als Ausweichweg).
+  `heim-agent` holt sie in Postgres ab.
 - **State-Machine im Realtime-Client explizit** (CONNECTING → SESSION_CREATED
   → LISTENING → USER_SPEAKING → ASSISTANT_RESPONDING → …) — debugbar, und
   Pre-Warming der Session läuft während des Freitons.
@@ -114,7 +115,7 @@ abgelaufen. Der Flow läuft auf dem Mac, weil der Pi keinen Browser hat:
 ```bash
 # 1. Im Browser bei Spotify ausloggen oder ein privates Fenster nehmen,
 #    damit die Anmeldung mit dem richtigen Konto passiert.
-cd ~/Development/telefon-ai && uv run python scripts/spotify_auth.py --account konto2
+cd ~/Development/ki-telefon && uv run python scripts/spotify_auth.py --account konto2
 # 2. Datei auf den Pi (Rechte 600 bleiben erhalten, Datei ist gitignored):
 scp token_konto2.json kitelefon:~/telefon-ai/token_konto2.json
 # 3. Dienst neu starten — die Konten werden beim Start geladen, nicht pro Aufruf:
@@ -160,17 +161,21 @@ wird sie nicht versucht.
   Der Code kürzt die Trefferliste auf drei. Elektra bekommt alle drei über den
   Werkzeug-Dienst.
 
-### Delegation (Phase 2, vorbereitet)
+### Delegation
 
 `delegate_task(agent_type, description, deliver_via, deliver_to)` schreibt
 in Postgres, wenn `KITELEFON_TASKS_DATABASE_URL` gesetzt ist, und in SQLite
 (`tasks.db`), wenn die Variable leer oder die Datenbank nicht erreichbar ist.
+Ist die Variable gesetzt, schickt das Telefon gepufferte Aufgaben später an Postgres:
+beim nächsten Start oder nach der nächsten Aufgabe, die Postgres annimmt.
 Eine gepufferte Aufgabe, die Postgres später wegen ihres Inhalts ablehnt, steht
 als `failed` in `tasks.db`; eine neue, die es ablehnt, wird nicht gespeichert,
-und das Modell soll sie noch einmal aufgeben. Wer die Queue abarbeitet, ist bewusst kein Teil
-dieses Repos — ein allgemeiner, mehrere-Provider-fähiger Agent auf eigener
-Hardware ist als separates Vorhaben geplant, die Aufgabentabelle bleibt der stabile
-Vertrag dazwischen. Details:
+und das Modell soll sie noch einmal aufgeben.
+
+Das Programm, das die Queue abarbeitet, ist bewusst kein Teil dieses Repos. Es
+ist `heim-agent`, ein eigenes Repo, und läuft auf dem Rechner `raspi-agent`. Der
+Vertrag dazwischen ist die Tabelle `tasks` in Postgres. Aufgaben, die nur in
+`tasks.db` stehen, sieht `heim-agent` nicht. Details:
 `docs/superpowers/specs/2026-08-09-delegations-schnittstelle-design.md`.
 
 Mails gehen nur an die Namen aus `KITELEFON_PERSONEN` und an Adressen aus
@@ -642,7 +647,7 @@ Französisch-Pin, weil Deutsch auf niedrigen Levels erlaubt ist. Seit dem 06.09.
   verwaltete Instanz.
 - **Einmalig bootstrap:** Bevor die erste Session läuft:
   ```bash
-  uv run sprachkurs-bootstrap   # im telefon-ai-Verzeichnis; kommt mit sprachkurs
+  uv run sprachkurs-bootstrap   # im ki-telefon-Verzeichnis; kommt mit sprachkurs
   ```
   Das Skript initialisiert die Tabellen gegen die produktive DB.
 
@@ -656,21 +661,26 @@ schreibt `sprachkurs_call.py` stattdessen eine JSON-Datei dorthin — beim
 Scheitern einer einzelnen `note_error`-Schreibung landen dort auch nur die
 noch nicht geschriebenen Fehler, nicht die ganze Sitzung erneut. Eine
 Logzeile markiert das jeweils (`log.exception` beim DB-Fehler, `log.info`
-beim Abschluss inkl. Spool-Pfad). Ein Replay dieser Spool-Dateien ist
-**Plan 3**, noch nicht gebaut — bis dahin sammeln sie sich im Ordner.
+beim Abschluss inkl. Spool-Pfad).
+
+Bei jedem Start trägt das Telefon die Spool-Dateien im Hintergrund in die
+sprachkurs-DB nach (`_kurs_spool_nachtragen` in `src/kitelefon/__main__.py`). Das
+braucht das Paket `sprachkurs` und `KITELEFON_SPRACHKURS_LERNENDE`. Eine erledigte
+Datei wandert nach `sprachkurs_spool/erledigt/` und wird nicht gelöscht. Scheitert
+eine Datei, bleibt sie im Ordner, und der nächste Start versucht es erneut.
 
 - **`KITELEFON_SPRACHKURS_ENQUEUE`** (Default: `false`) betrifft nur die
   **Auswertungs-Aufgabe** nach der Sitzung (Mail an die Lernende mit einer
   Zusammenfassung), nicht die Sitzung selbst. Ist `false`, wird diese
-  Aufgabe gar nicht erst angelegt. Erst wenn **Plan 3** (heim-agent:
-  `konsument`-Spalte, Remote-Auswertungs-Routine) aktiv ist, wird das Flag
-  auf `true` gesetzt — dann geht die Auswertungs-Aufgabe an die
-  Remote-Queue (oder lokal in `tasks.db`, falls die gerade nicht
-  erreichbar ist).
+  Aufgabe gar nicht erst angelegt. Ist es `true`, geht sie an die Remote-Queue
+  (oder lokal in `tasks.db`, wenn die Remote-Queue nicht konfiguriert oder nicht
+  erreichbar ist). Bei einer Sitzung im Spool legt das Telefon die Aufgabe erst
+  an, wenn es die Datei in die DB nachträgt. In der Spalte `konsument` steht
+  `sprachkurs`. `heim-agent` hat diese Spalte und filtert die Queue danach.
 
 ### Kontext-Schnappschuss (Offline-Netz)
 
-Schnappschuss und Fehlerton gehören **zu telefon-ai**, nicht zum
+Schnappschuss und Fehlerton gehören **zu ki-telefon**, nicht zum
 sprachkurs-Paket: `sprachkurs_call.py` schreibt nach jedem erfolgreichen
 Sitzungsstart die Datei `sprachkurs_kontext.txt` im Telefon-Verzeichnis neu
 (Lernfortschritts-Metadaten aus Postgres). Ist beim nächsten Anruf weder
@@ -712,7 +722,7 @@ holt sprachkurs über die https-URL, die Zeile lenkt sie auf den SSH-Key um.
 ### sprachkurs anheben
 
 Eine neue Camille (Prompt, Kanon, Lernzustand) erreicht das Telefon erst,
-wenn telefon-ai den neuen Commit einträgt:
+wenn ki-telefon den neuen Commit einträgt:
 
 ```bash
 git -C ../sprachkurs fetch && git -C ../sprachkurs rev-parse origin/main
@@ -720,7 +730,7 @@ git -C ../sprachkurs fetch && git -C ../sprachkurs rev-parse origin/main
 uv lock && uv run --extra dev --group sprachkurs python -m pytest -q
 ```
 
-Als PR in telefon-ai, danach `ZIEL=<host> deploy/push.sh`. Wer an beiden Repos zugleich
+Als PR in ki-telefon, danach `ZIEL=<host> deploy/push.sh`. Wer an beiden Repos zugleich
 arbeitet, bindet den lokalen Stand vorübergehend editierbar ein —
 `uv pip install -e ../sprachkurs`, danach `uv run --no-sync …` — und
 committet das nicht.

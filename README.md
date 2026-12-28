@@ -97,7 +97,7 @@ The roles speak German by default. Say the requests in German. The table shows t
 | "Put rolls on the shopping list, six of them."          | Goes straight into Mise-en-Place.                                  |
 | "Suggest something with pasta and spinach."             | Claude generates a complete recipe. The AI reads out the summary. "With garlic" refines it. "Yes, save it" stores it in Mise-en-Place. |
 | "Do I have a recipe with eggplant?"                     | `search_recipes` queries the cookbook in Mise-en-Place and names at most three hits with title and time. `similar_recipes` and `read_recipe` follow when you ask. |
-| "Remind me tomorrow morning about the bread, by email to X." | Goes into the local SQLite queue, then to an asynchronous agent (Phase 2). |
+| "Remind me tomorrow morning about the bread, by email to X." | Goes into the task queue. `heim-agent` picks it up there. |
 
 On the Mac as development machine: space bar = handset up/down,
 1–9 = role. On the Pi: real hook switch and real dial.
@@ -113,8 +113,9 @@ On the Mac as development machine: space bar = handset up/down,
   have a keyboard implementation (Mac) and a GPIO implementation (Pi).
   `KITELEFON_PLATFORM=mac|pi` switches between them.
 - **Live tools run synchronously during the conversation** (music, shopping list,
-  recipe generation and saving). **Long tasks are written to the SQLite queue
-  with `delegate_task`.** Phase 2 agents pick them up there.
+  recipe generation and saving). **Long tasks are written to the task queue
+  with `delegate_task`** (Postgres, with SQLite as the fallback). `heim-agent`
+  picks them up in Postgres.
 - **The state machine in the realtime client is explicit** (CONNECTING → SESSION_CREATED
   → LISTENING → USER_SPEAKING → ASSISTANT_RESPONDING → …). This helps debugging.
   The session is pre-warmed during the dial tone.
@@ -159,7 +160,7 @@ expired. The flow runs on the Mac, because the Pi has no browser:
 ```bash
 # 1. Log out of Spotify in the browser or use a private window,
 #    so that the login uses the right account.
-cd ~/Development/telefon-ai && uv run python scripts/spotify_auth.py --account konto2
+cd ~/Development/ki-telefon && uv run python scripts/spotify_auth.py --account konto2
 # 2. Copy the file to the Pi (permissions 600 are kept, the file is gitignored):
 scp token_konto2.json kitelefon:~/telefon-ai/token_konto2.json
 # 3. Restart the service. The accounts are loaded at start, not per call:
@@ -206,16 +207,20 @@ with web API, Home Assistant or Zeroconf `addUser` with our app ID (measured
   The code cuts the list of hits to three. Elektra gets all three through the
   tool service.
 
-### Delegation (Phase 2, prepared)
+### Delegation
 
 `delegate_task(agent_type, description, deliver_via, deliver_to)` writes to
 Postgres when `KITELEFON_TASKS_DATABASE_URL` is set, and to SQLite (`tasks.db`)
-when it is empty or the database is not reachable. A buffered task that Postgres
+when it is empty or the database is not reachable. When the variable is set, the
+phone sends buffered tasks to Postgres later: at the next start, or after the next
+task that Postgres accepts. A buffered task that Postgres
 later rejects because of its content stays as `failed` in `tasks.db`; a new task
-that it rejects is not stored, and the model is asked to give it again. Which program works through the queue is deliberately not
-part of this repository. A general agent for several providers on its own
-hardware is planned as a separate project. The task table stays the stable
-contract between the two. Details:
+that it rejects is not stored, and the model is asked to give it again.
+
+The program that works through the queue is deliberately not part of this
+repository. It is `heim-agent`, a separate repository, and it runs on the host
+`raspi-agent`. The contract between the two is the table `tasks` in Postgres.
+`heim-agent` does not see tasks that are only in `tasks.db`. Details:
 `docs/superpowers/specs/2026-08-09-delegations-schnittstelle-design.md`.
 
 Mails go only to the names in `KITELEFON_PERSONEN` and to addresses from
@@ -686,7 +691,7 @@ from thinking.
   `postgresql://...`). The database is a separate instance that Camille manages.
 - **Bootstrap once:** before the first session runs:
   ```bash
-  uv run sprachkurs-bootstrap   # in the telefon-ai directory; comes with sprachkurs
+  uv run sprachkurs-bootstrap   # in the ki-telefon directory; comes with sprachkurs
   ```
   The script initializes the tables in the production DB.
 
@@ -699,20 +704,26 @@ access fails at the end of a session (no network, Postgres not reachable),
 `sprachkurs_call.py` writes a JSON file there instead. When a single `note_error`
 write fails, only the errors that are not yet written land there, not the whole
 session again. A log line marks each case (`log.exception` on the DB error,
-`log.info` at the end, with the spool path). A replay of these spool files is
-**Plan 3** and is not built yet. Until then they collect in the folder.
+`log.info` at the end, with the spool path).
+
+At every start, the phone writes the spool files to the sprachkurs DB in the
+background (`_kurs_spool_nachtragen` in `src/kitelefon/__main__.py`). This needs the
+package `sprachkurs` and `KITELEFON_SPRACHKURS_LERNENDE`. A finished file moves to
+`sprachkurs_spool/erledigt/` and is not deleted. When a file fails, it stays in the
+folder, and the next start tries again.
 
 - **`KITELEFON_SPRACHKURS_ENQUEUE`** (default: `false`) concerns only the
   **evaluation task** after the session (a mail to the learner with a summary),
   not the session itself. When it is `false`, this task is not created at all.
-  Only when **Plan 3** (heim-agent: `konsument` column, remote evaluation
-  routine) is active, the flag is set to `true`. Then the evaluation task goes to
-  the remote queue (or locally to `tasks.db` when the remote queue is not
-  reachable).
+  When it is `true`, the task goes to the remote queue (or locally to `tasks.db`
+  when the remote queue is not configured or not reachable). For a session in the
+  spool, the phone creates the task only when it writes the file to the DB. The task
+  has the value `sprachkurs` in the column `konsument`. `heim-agent` has this column
+  and filters the queue by it.
 
 ### Context snapshot (offline net)
 
-Snapshot and error tone belong **to telefon-ai**, not to the sprachkurs
+Snapshot and error tone belong **to ki-telefon**, not to the sprachkurs
 package. After each successful session start, `sprachkurs_call.py` rewrites the
 file `sprachkurs_kontext.txt` in the phone directory (learning progress metadata
 from Postgres). At the next call, the database connection or one of the three start
@@ -752,7 +763,7 @@ sprachkurs through the https URL, and the line redirects it to the SSH key.
 ### Raise sprachkurs
 
 A new Camille (prompt, canon, learning state) reaches the phone only when
-telefon-ai enters the new commit:
+ki-telefon enters the new commit:
 
 ```bash
 git -C ../sprachkurs fetch && git -C ../sprachkurs rev-parse origin/main
@@ -760,7 +771,7 @@ git -C ../sprachkurs fetch && git -C ../sprachkurs rev-parse origin/main
 uv lock && uv run --extra dev --group sprachkurs python -m pytest -q
 ```
 
-Do it as a PR in telefon-ai, then `ZIEL=<host> deploy/push.sh`. When you work on
+Do it as a PR in ki-telefon, then `ZIEL=<host> deploy/push.sh`. When you work on
 both repositories at the same time, link the local state as editable for a while
 (`uv pip install -e ../sprachkurs`, then `uv run --no-sync …`) and do not commit
 that.
