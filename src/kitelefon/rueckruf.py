@@ -57,6 +57,23 @@ class _Fehler(Exception):
         self.text = text
 
 
+def token_gleich(gesendet: str, erwartet: str) -> bool:
+    """Token-Vergleich in konstanter Zeit, auf Bytes (#104): compare_digest wirft
+    bei str mit Nicht-ASCII-Zeichen einen TypeError.
+
+    `gesendet` ist die als latin-1 dekodierte Kopfzeile, latin-1 kodiert also
+    wieder die Bytes von der Leitung. Ein Token mit Umlaut kommt je nach Client
+    als UTF-8 oder als latin-1 an (urllib in heim-agent und rundfunk), beides gilt.
+    """
+    leitung = gesendet.encode("latin-1")
+    passt = hmac.compare_digest(leitung, erwartet.encode("utf-8", "surrogateescape"))
+    try:
+        als_latin1 = erwartet.encode("latin-1")
+    except UnicodeEncodeError:
+        return passt
+    return hmac.compare_digest(leitung, als_latin1) or passt
+
+
 async def _lies_anfrage(reader: asyncio.StreamReader) -> tuple[str, str, dict[str, str], bytes]:
     kopfzeile = await reader.readline()
     if not kopfzeile:
@@ -72,7 +89,9 @@ async def _lies_anfrage(reader: asyncio.StreamReader) -> tuple[str, str, dict[st
         if zeile in (b"\r\n", b"\n", b""):
             break
         name, _, wert = zeile.decode("latin-1").partition(":")
-        kopf[name.strip().lower()] = wert.strip()
+        # Nur HTTP-Leerraum: str.strip() naehme auch die Bytes 0x85 und 0xA0 weg,
+        # mit denen ein Umlaut-Token enden kann.
+        kopf[name.strip().lower()] = wert.strip(" \t\r\n")
 
     laenge = int(kopf.get("content-length", "0") or 0)
     if laenge > MAX_BODY:
@@ -96,7 +115,7 @@ def _pruefe(
         raise _Fehler(405, "nur POST")
     if token:
         # compare_digest, damit die Laufzeit nichts ueber das Geheimnis verraet.
-        if not hmac.compare_digest(kopf.get("x-agent-token", ""), token):
+        if not token_gleich(kopf.get("x-agent-token", ""), token):
             raise _Fehler(401, "Token fehlt oder stimmt nicht")
 
     try:

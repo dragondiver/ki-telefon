@@ -148,3 +148,36 @@ async def test_ohne_token_konfiguriert_geht_jeder_durch():
     finally:
         srv.close()
         await srv.wait_closed()
+
+
+@pytest.mark.parametrize(
+    "erwartet,gesendet,status",
+    [
+        ("geheim", "gehäim".encode(), 401),
+        ("gehäim", "gehäim".encode(), 202),
+        ("gehäim", "gehäim".encode("latin-1"), 202),  # so sendet urllib
+        ("voilà", "voilà".encode(), 202),  # endet auf 0xA0
+    ],
+)
+async def test_token_mit_umlaut(erwartet, gesendet, status):
+    async def annahme(rueckruf):
+        return True
+
+    srv = await start_server(
+        annahme, host="127.0.0.1", port=0, pfad="/api/agent/callback", token=erwartet
+    )
+    try:
+        reader, writer = await asyncio.open_connection("127.0.0.1", srv.sockets[0].getsockname()[1])
+        koerper = b'{"result": "fertig"}'
+        writer.write(
+            b"POST /api/agent/callback HTTP/1.1\r\nX-Agent-Token: "
+            + gesendet
+            + b"\r\nContent-Length: %d\r\n\r\n" % len(koerper)
+            + koerper
+        )
+        roh = await reader.read()
+        writer.close()
+    finally:
+        srv.close()
+        await srv.wait_closed()
+    assert roh.startswith(f"HTTP/1.1 {status} ".encode())
