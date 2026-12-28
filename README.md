@@ -154,7 +154,7 @@ With Spotify Duo (two accounts), the phone does
    asks which account.
 
 PKCE OAuth per account with `scripts/spotify_auth.py --account <name>`. The
-generated `token_<name>.json` files contain long-lived refresh tokens
+generated `token_<name>.json` files contain refresh tokens
 (automatic rotation is persisted). Some playlists do not appear in
 `/me/playlists` (for example lists shared by other people). For these, a small
 `playlists.json` maps a name to a URI. At the first music request, the service
@@ -174,14 +174,25 @@ it left out.
 
 You see it in the journal: `Spotify-Token-Refresh für 'konto2' fehlgeschlagen
 (HTTP 400): invalid_grant`. On the phone, the AI says that the login has
-expired. The flow runs on the Mac, because the Pi has no browser:
+expired. The flow runs on the Mac, because the Pi has no browser.
+
+Spotify ends a refresh token 180 days after the login, and a refresh does not
+extend this
+([Spotify](https://developer.spotify.com/blog/2026-06-18-refresh-token-expiration)).
+Each account needs its own login. The script writes the date of the login to
+`spotify_logins.json` next to the token files (no secret, gitignored), in the
+form `{"konto2": "2026-12-28"}`. In the last 14 days, the phone says when the
+login ends: once a day for each account, after the first music request that
+works. For a login that is older than this file, add the line by hand. Without
+a date there is no warning.
 
 ```bash
 # 1. Log out of Spotify in the browser or use a private window,
 #    so that the login uses the right account.
 cd ~/Development/ki-telefon && uv run python scripts/spotify_auth.py --account konto2
-# 2. Copy the file to the Pi (permissions 600 are kept, the file is gitignored):
-scp token_konto2.json kitelefon:~/telefon-ai/token_konto2.json
+# 2. Copy the files to the Pi (both are gitignored; the token keeps permissions 600).
+#    spotify_logins.json replaces the file on the Pi, so it must list all accounts.
+scp token_konto2.json spotify_logins.json kitelefon:~/telefon-ai/
 # 3. Restart the service. The accounts are loaded at start, not per call:
 ssh kitelefon 'sudo systemctl restart kitelefon.service'
 ```
@@ -834,9 +845,10 @@ tests wrongly.
 
 ## Conventions
 
-- Language in the repository: **German** for UX strings, docs. Identifiers and
-  API terms in English. Exception: `README.md` is English and `README.de.md` is
-  German. A change to one goes into the other in the same pull request.
+- New code, comments and docs are English. Existing German text stays until a
+  task converts it. Prompts and the texts that callers hear stay German.
+  `README.md` is English and `README.de.md` is German. A change to one goes into
+  the other in the same pull request.
 - No secrets in the repository: `.env` and `token_*.json` are in `.gitignore`.
 - Hardware-dependent code always sits behind a protocol interface, so that
   development can happen fully on the Mac.

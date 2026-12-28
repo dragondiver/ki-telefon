@@ -23,7 +23,7 @@ class _FakeCursor:
 class _FakeConn:
     """Ersetzt psycopg.connect(), damit RemoteTaskQueue._insert() ohne
     echte Datenbank getestet werden kann — die 'konsument'-Spalte gibt es
-    erst nach Plan 3, ein Test gegen eine echte DB waere also entweder
+    erst nach ihrer Migration, ein Test gegen eine echte DB waere also entweder
     veraltet oder haette die Migration zur Voraussetzung. Hier zaehlt nur,
     WELCHES SQL/welche Parameter RemoteTaskQueue._insert() verschickt."""
 

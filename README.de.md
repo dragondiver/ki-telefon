@@ -15,6 +15,8 @@ vorschlagen, Aufgaben für später notieren.
 Inspiriert vom Make-Magazin-Projekt „KI-Telefon" (Ausgabe 2/26), aber
 eigenständig implementiert und auf einen agentischen Pfad ausgebaut.
 
+Issues und Pull Requests sind willkommen, auf Englisch oder Deutsch.
+
 ## Für Leser außerhalb dieses Haushalts
 
 Das Projekt ist für einen einzelnen Haushalt gebaut. Einige Teile brauchen andere
@@ -154,7 +156,7 @@ sauberen Kaskade, wer dran ist:
    nach dem Konto.
 
 PKCE-OAuth pro Konto via `scripts/spotify_auth.py --account <name>`. Die
-erzeugten `token_<name>.json` enthalten langlebige Refresh-Tokens
+erzeugten `token_<name>.json` enthalten Refresh-Tokens
 (automatische Rotation wird persistiert). Für Playlists, die nicht in
 `/me/playlists` auftauchen (z. B. von anderen geteilte Listen), gibt's eine
 kleine `playlists.json` als Name→URI-Shortcut; beim ersten Musikwunsch prüft
@@ -174,14 +176,25 @@ nichts in der Bibliothek. Er nimmt höchstens 15 Titel und sucht höchstens
 
 Erkennbar im Journal an `Spotify-Token-Refresh für 'konto2' fehlgeschlagen
 (HTTP 400): invalid_grant`; am Telefon sagt die KI, die Anmeldung sei
-abgelaufen. Der Flow läuft auf dem Mac, weil der Pi keinen Browser hat:
+abgelaufen. Der Flow läuft auf dem Mac, weil der Pi keinen Browser hat.
+
+Spotify lässt ein Refresh-Token 180 Tage nach der Anmeldung ablaufen. Ein Refresh
+verlängert die Frist nicht
+([Spotify](https://developer.spotify.com/blog/2026-06-18-refresh-token-expiration)).
+Jedes Konto braucht seine eigene Anmeldung. Das Skript schreibt das Datum der
+Anmeldung in `spotify_logins.json` neben den Token-Dateien (kein Geheimnis,
+gitignored), in der Form `{"konto2": "2026-12-28"}`. In den letzten 14 Tagen sagt
+das Telefon, wann die Anmeldung endet: je Konto einmal am Tag, nach dem ersten
+Musikwunsch, der klappt. Bei einer Anmeldung, die älter ist als diese Datei,
+trägst du die Zeile von Hand ein. Ohne Datum gibt es keine Warnung.
 
 ```bash
 # 1. Im Browser bei Spotify ausloggen oder ein privates Fenster nehmen,
 #    damit die Anmeldung mit dem richtigen Konto passiert.
 cd ~/Development/ki-telefon && uv run python scripts/spotify_auth.py --account konto2
-# 2. Datei auf den Pi (Rechte 600 bleiben erhalten, Datei ist gitignored):
-scp token_konto2.json kitelefon:~/telefon-ai/token_konto2.json
+# 2. Dateien auf den Pi (beide sind gitignored; das Token behält die Rechte 600).
+#    spotify_logins.json ersetzt die Datei auf dem Pi, also müssen alle Konten darin stehen.
+scp token_konto2.json spotify_logins.json kitelefon:~/telefon-ai/
 # 3. Dienst neu starten — die Konten werden beim Start geladen, nicht pro Aufruf:
 ssh kitelefon 'sudo systemctl restart kitelefon.service'
 ```
@@ -839,9 +852,10 @@ Immer über `uv run --extra dev python -m pytest` starten, nicht über ein bloß
 
 ## Konventionen
 
-- Sprache im Repo: **Deutsch** für UX-Strings, Doku. Identifier und
-  API-Begriffe in Englisch. Ausnahme: `README.md` ist Englisch, `README.de.md`
-  ist Deutsch. Eine Änderung an der einen geht im selben PR in die andere.
+- Neuer Code, neue Kommentare und neue Doku sind Englisch. Bestehende deutsche
+  Texte bleiben, bis ein Auftrag sie umstellt. Prompts und Texte, die Anrufer
+  hören, bleiben Deutsch. `README.md` ist Englisch, `README.de.md` ist Deutsch.
+  Eine Änderung an der einen geht im selben PR in die andere.
 - Keine Secrets im Repo: `.env` und `token_*.json` sind in `.gitignore`.
 - Hardware-abhängiger Code immer hinter einer Protocol-Schnittstelle, damit
   am Mac voll entwickelt werden kann.

@@ -7,6 +7,8 @@ tasks.db
 anrufe_heute.json
 token_*.json
 playlists.json
+spotify_logins.json
+spotify_logins.json.tmp
 .pytest_cache/
 .coverage
 htmlcov/
