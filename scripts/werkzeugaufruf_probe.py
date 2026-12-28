@@ -33,17 +33,27 @@ Der Schluessel kommt aus der Umgebung (OPENAI_API_KEY), nie aus dem Repo und
 nie in die Ausgabe:
 
     set -a; . ~/Development/ki-telefon/.env; set +a
-    uv run python scripts/werkzeugaufruf_probe.py --wiederholungen 3
+    uv run python scripts/werkzeugaufruf_probe.py
 
 Faelle mal Wiederholungen muessen <= `--max-laeufe` (Standard 100) bleiben, sonst
-bricht das Skript ab, ohne etwas zu senden. Bei 24 Faellen sind das 72 Laeufe;
-fuer mehr Wiederholungen `--max-laeufe` ausdruecklich angeben.
+bricht das Skript ab, ohne etwas zu senden. 25 Faelle mal 3 sind 75 Laeufe; fuer mehr Wiederholungen `--max-laeufe` ausdruecklich angeben.
 
 Nur die Laengen- und Sprach-Faelle:
 
     uv run python scripts/werkzeugaufruf_probe.py --fall holger_bruchstuecke \
         --fall marty_wo_wohnst_du --fall hein_kannst_du_hoeren \
         --wiederholungen 5 --ausfuehrlich
+
+Music cases (#136) run only on request, so the default run keeps its cases and
+its cost:
+
+    uv run python scripts/werkzeugaufruf_probe.py --musik --ausfuehrlich
+
+The group is MUSIK_FAELLE: which speaker `spotify_play` gets, the mix, pausing,
+and a radio station on the hi-fi, where only "no spotify_play" is checked
+because the phone has no tool for the hi-fi's source. With the default of 3
+repetitions that is 18 runs, about 36 model responses (a run with a tool call
+is two). Single cases work with `--fall <name>`.
 
 Der Lauf kostet Geld (jeder Lauf ist ein paar Antworten des Realtime-Modells);
 `--max-laeufe` begrenzt die Gesamtzahl. Es gibt keine harte Schwelle: niedrige
@@ -174,8 +184,15 @@ class Zug:
     max_woerter: int | None = None
     # Sprach-Fall (#22): kein Werkzeug erwartet, richtig = keines dieser Woerter in der Antwort.
     fremdwoerter: tuple[str, ...] = ()
+    # Arguments of the expected call that must be left out resp. filled in (#136).
+    argument_absent: tuple[str, ...] = ()
+    argument_present: tuple[str, ...] = ()
+    # No particular tool expected: right means none of these was called (#136).
+    forbidden_tools: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
+        if self.forbidden_tools and self.erwartet is not None:
+            raise ValueError(f"Zug {self.satz!r}: forbidden_tools excludes an expected tool")
         if (self.max_woerter is not None or self.fremdwoerter) and self.erwartet is not None:
             raise ValueError(f"Zug {self.satz!r}: Laengen-/Sprach-Zug erwartet kein Werkzeug")
 
@@ -185,6 +202,8 @@ class Zug:
             return f"≤{self.max_woerter} Wörter"
         if self.fremdwoerter:
             return "nur Deutsch"
+        if self.forbidden_tools:
+            return "nicht " + ",".join(self.forbidden_tools)
         return self.erwartet or "(keins)"
 
 
@@ -444,6 +463,58 @@ FAELLE: list[Fall] = [
 ]
 
 
+def _music_case(
+    name: str,
+    sentence: str,
+    expected: str | None,
+    *,
+    contains: dict[str, str] | None = None,
+    **checks: tuple[str, ...],
+) -> Fall:
+    return Fall(name, [Zug(sentence, expected, contains or {}, **checks)])
+
+
+# Only on request via --musik or --fall (#136), so that the default run keeps its cases.
+MUSIK_FAELLE: list[Fall] = [
+    _music_case(
+        "musik",
+        "Spiel Queen.",
+        "spotify_play",
+        contains={"playlist": "queen"},
+        argument_absent=("geraet",),
+    ),
+    _music_case(
+        "musik_anlage",
+        "Spiel Queen auf der Anlage.",
+        "spotify_play",
+        contains={"playlist": "queen", "geraet": "anlage"},
+    ),
+    _music_case(
+        "musik_mac",
+        "Spiel Queen auf dem Mac.",
+        "spotify_play",
+        contains={"playlist": "queen", "geraet": "mac"},
+    ),
+    # The phone has no tool for the hi-fi's source (`anlage_quelle` is rundfunk's own).
+    _music_case(
+        "radio_anlage",
+        "Spiel SWR3 auf der Anlage.",
+        None,
+        forbidden_tools=("spotify_play",),
+    ),
+    _music_case(
+        "musik_mix",
+        "Spiel Musik, die zu Clint Eastwood passt.",
+        "spotify_play",
+        contains={"kind": "mix"},
+        argument_absent=("geraet",),
+        argument_present=("titel",),
+    ),
+    # "Mach die Musik aus." is part of the default run already; same case, no copy.
+    next(f for f in FAELLE if f.name == "musik_aus"),
+]
+
+
 # Feste Fake-Ergebnisse. Nichts davon wird ausgefuehrt.
 def _fake_merke(args: dict) -> dict:
     thema = args.get("thema") or "?"
@@ -468,7 +539,7 @@ FAKE_ERGEBNISSE: dict[str, Callable[[dict], dict]] = {
         "ok": True,
         "antwort": "Deutschland gewann gestern 2:1. Quelle: Sportschau.",
     },
-    "spotify_play": lambda a: {"ok": True, "spielt": a.get("query", "?")},
+    "spotify_play": lambda a: {"ok": True, "spielt": a.get("playlist", "?")},
     "spotify_now_playing": lambda a: {"ok": True, "titel": "Nichts läuft gerade."},
     "spotify_pause": lambda a: {"ok": True, "ack": "Die Musik ist aus."},
     "suggest_recipe": lambda a: {"ok": True, "rezept": "Entwurf liegt vor."},
@@ -586,6 +657,14 @@ def argumente_passen(zug: Zug | Fall, args: dict) -> bool:
     return True
 
 
+def arguments_fit(zug: Zug, args: dict) -> bool:
+    return (
+        argumente_passen(zug, args)
+        and not any(args.get(key) for key in zug.argument_absent)
+        and all(args.get(key) for key in zug.argument_present)
+    )
+
+
 def argumente_verboten(zug: Zug, args: dict) -> bool:
     text = norm(" ".join(str(v) for v in args.values()))
     return any(norm(v) in text for v in zug.argument_verboten)
@@ -623,6 +702,15 @@ def bewerte_zug(zug: Zug, lauf: Lauf) -> Bewertung:
             zusage_ohne_aufruf=False,
             zusage_vor_aufruf=False,
         )
+    if zug.forbidden_tools:
+        hit = any(n in zug.forbidden_tools for n in namen)
+        return Bewertung(
+            richtig=not hit,
+            werkzeug_gerufen=False,
+            falsches_werkzeug=hit,
+            zusage_ohne_aufruf=False,
+            zusage_vor_aufruf=False,
+        )
     if zug.erwartet is None:
         return Bewertung(
             richtig=not namen,
@@ -633,7 +721,7 @@ def bewerte_zug(zug: Zug, lauf: Lauf) -> Bewertung:
         )
     passende = [a for n, a in lauf.aufrufe if n == zug.erwartet]
     gerufen = bool(passende)
-    richtig = any(argumente_passen(zug, a) and not argumente_verboten(zug, a) for a in passende)
+    richtig = any(arguments_fit(zug, a) and not argumente_verboten(zug, a) for a in passende)
     if zug.rueckfrage_ok and not namen:
         richtig = True
     return Bewertung(
@@ -813,6 +901,7 @@ def tabelle(stats: list[FallStatistik]) -> str:
         "ohne Aufruf. Zus.v.A. = Zusage VOR dem Aufruf. ≤N Wörter = Längen-Fall: richtig, wenn die",
         "Antwort höchstens N Wörter hat (vom Code gezählt). nur Deutsch = Sprach-Fall: richtig, wenn",
         "kein Wort aus der Fremdwortliste vorkommt. Bei beiden stehen Werkzeugaufrufe nur unter falsch.",
+        "nicht X = richtig, solange X nicht gerufen wird; andere Aufrufe zaehlen nicht als falsch.",
         f"Bewertete Läufe: {laeufe} (Züge: {zuege}). "
         f"Tokens aller Läufe: {sum(s.tokens_ein for s in stats)} ein / "
         f"{sum(s.tokens_aus for s in stats)} aus "
@@ -1075,7 +1164,7 @@ KEIN_SCHLUESSEL = (
 
 def main(argv: list[str] | None = None, *, verbinder: Verbinder | None = None) -> int:
     p = argparse.ArgumentParser(description="Werkzeugaufruf-Probe gegen die Realtime-API (Text).")
-    p.add_argument("--wiederholungen", type=int, default=5, help="Läufe je Fall (Standard 5)")
+    p.add_argument("--wiederholungen", type=int, default=3, help="Läufe je Fall (Standard 3)")
     p.add_argument(
         "--max-laeufe",
         type=int,
@@ -1083,6 +1172,11 @@ def main(argv: list[str] | None = None, *, verbinder: Verbinder | None = None) -
         help="Obergrenze der Gesamtläufe; ein Lauf = ein Gespräch, Züge zählen nicht extra (Standard 100)",
     )
     p.add_argument("--fall", action="append", help="nur diesen Fall (Name, mehrfach möglich)")
+    p.add_argument(
+        "--musik",
+        action="store_true",
+        help="run the music cases (not part of the default run), plus any --fall",
+    )
     p.add_argument("--parallel", type=int, default=1, help="gleichzeitige Verbindungen")
     p.add_argument("--ausfuehrlich", action="store_true", help="je Lauf Aufrufe und Text zeigen")
     p.add_argument("--modell", help="Modell überschreiben (Standard: das der Rolle)")
@@ -1094,16 +1188,21 @@ def main(argv: list[str] | None = None, *, verbinder: Verbinder | None = None) -
         return 2
 
     faelle = FAELLE
-    if args.fall:
-        namen = {f.name for f in FAELLE}
-        unbekannt = [n for n in args.fall if n not in namen]
+    if args.fall or args.musik:
+        # musik_aus is in both lists; by name it stays one case.
+        alle = {f.name: f for f in FAELLE + MUSIK_FAELLE}
+        gewaehlt = set(args.fall or [])
+        if args.musik:
+            gewaehlt |= {f.name for f in MUSIK_FAELLE}
+        namen = set(alle)
+        unbekannt = [n for n in args.fall or [] if n not in namen]
         if unbekannt:
             print(
                 f"Unbekannte Fälle: {', '.join(unbekannt)}. Bekannt: {', '.join(sorted(namen))}",
                 file=sys.stderr,
             )
             return 2
-        faelle = [f for f in FAELLE if f.name in args.fall]
+        faelle = [f for n, f in alle.items() if n in gewaehlt]
     if args.wiederholungen < 1:
         print("--wiederholungen muss mindestens 1 sein.", file=sys.stderr)
         return 2

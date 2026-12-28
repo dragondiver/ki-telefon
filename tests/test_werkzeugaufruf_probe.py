@@ -841,3 +841,100 @@ def test_main_neue_faelle_ausfuehrlich_mit_eigener_rolle(monkeypatch, capsys):
         "Holger",
         "Marty",
     ]
+
+
+MUSIC = {f.name: f for f in probe.MUSIK_FAELLE}
+MIX = {"playlist": "Clint Eastwood", "kind": "mix", "titel": [{"titel": "a", "kuenstler": "b"}]}
+
+
+def judge(name, *calls):
+    events = [aufruf(tool, args) for tool, args in calls] + [fertig()]
+    return probe.bewerte(MUSIC[name], probe.lauf_aus_ereignissen(events))
+
+
+def test_music_cases_stay_out_of_the_default_run():
+    default = {f.name for f in probe.FAELLE}
+    assert set(MUSIC) - default == {
+        "musik",
+        "musik_anlage",
+        "musik_mac",
+        "radio_anlage",
+        "musik_mix",
+    }
+    assert MUSIC["musik_aus"] is next(f for f in probe.FAELLE if f.name == "musik_aus")
+    schemas = {s["name"] for s in probe.ALL_TOOL_SCHEMAS}
+    for case in probe.MUSIK_FAELLE:
+        for turn in case.zuege:
+            assert turn.erwartet is None or turn.erwartet in schemas
+            assert set(turn.forbidden_tools) <= schemas
+
+
+@pytest.mark.parametrize(
+    ("name", "args", "right"),
+    [
+        ("musik", {"playlist": "Queen", "kind": "artist"}, True),
+        ("musik", {"playlist": "Queen", "geraet": "evoke"}, False),
+        ("musik", {"playlist": "Abba"}, False),
+        ("musik_anlage", {"playlist": "Queen", "geraet": "anlage"}, True),
+        ("musik_anlage", {"playlist": "Queen"}, False),
+        ("musik_mac", {"playlist": "Queen", "geraet": "mac"}, True),
+        ("musik_mac", {"playlist": "Queen", "geraet": "anlage"}, False),
+        ("musik_mix", MIX, True),
+        ("musik_mix", {**MIX, "kind": "playlist"}, False),
+        ("musik_mix", {**MIX, "titel": []}, False),
+        ("musik_mix", {**MIX, "geraet": "anlage"}, False),
+    ],
+)
+def test_music_arguments_are_checked(name, args, right):
+    assert judge(name, ("spotify_play", args)).richtig is right
+
+
+def test_radio_on_the_hifi_must_not_go_to_spotify():
+    assert judge("radio_anlage").richtig
+    other = judge("radio_anlage", ("delegate_task", {"description": "SWR3"}))
+    assert other.richtig and not other.falsches_werkzeug
+    spotify = judge("radio_anlage", ("spotify_play", {"playlist": "SWR3", "geraet": "anlage"}))
+    assert not spotify.richtig and spotify.falsches_werkzeug
+
+
+def test_music_group_runs_only_on_request_with_fake_results(monkeypatch, capsys):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    transports = []
+
+    async def connect(model):
+        transports.append(
+            FakeTransport(
+                [
+                    [aufruf("spotify_play", {"playlist": "Queen"}), fertig()],
+                    [text("Läuft."), fertig()],
+                ]
+            )
+        )
+        return transports[-1]
+
+    argv = ["--musik", "--fall", "musik_aus", "--fall", "stopp_reden", "--wiederholungen", "1"]
+    assert probe.main(argv, verbinder=connect) == 0
+    out = capsys.readouterr().out
+    rows = {line.split()[0] for line in out.splitlines() if line.split()}
+    assert set(MUSIC) | {"stopp_reden"} <= rows and "merke_italienurlaub" not in rows
+    assert len(transports) == len(MUSIC) + 1
+    for transport in transports:
+        results = [
+            json.loads(e["item"]["output"])
+            for e in transport.gesendet
+            if e.get("item", {}).get("type") == "function_call_output"
+        ]
+        assert results == [{"ok": True, "spielt": "Queen"}]
+
+
+def test_default_run_fits_the_limit_and_has_no_music(monkeypatch, capsys):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    runs = []
+
+    async def fake_try(cases, *args, **kwargs):
+        runs.extend(f.name for f in cases)
+        return []
+
+    monkeypatch.setattr(probe, "probiere", fake_try)
+    probe.main([])
+    assert runs == [f.name for f in probe.FAELLE]
