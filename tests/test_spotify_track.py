@@ -335,3 +335,17 @@ def test_beste_wahl_ohne_titeltreffer_bleibt_beim_ersten():
         _kandidat("spotify:track:b", "Irgendwas", "Jemand"),
     ]
     assert spotify._beste_wahl("Evoke Play", items)["uri"] == "spotify:track:a"
+
+
+@pytest.mark.parametrize(
+    "wish, candidate",
+    [
+        ("Die da", "Die Da!?! - Remastered"),
+        ("On and On", "On and On - Remastered"),
+        ("Destiny", "Destiny's Child"),
+        ("Connor", "O'Connor"),
+        ("Angelo", "D'Angelo"),
+    ],
+)
+def test_short_words_and_apostrophes_still_match(wish, candidate):
+    assert spotify._passt_zum_wunsch(wish, candidate)
