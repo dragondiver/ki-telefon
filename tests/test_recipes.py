@@ -570,7 +570,12 @@ SPRIG_CASES = [
     (1, "stiel", "Petersilie", "1 Stiel Petersilie"),
     (4, "stiel", "Petersilie", "4 Stiele Petersilie"),
     (2, "bund", "Minze", "2 Bund Minze"),
-    (2, "dose", "Tomaten", "2 Dose Tomaten"),
+    (1, "dose", "Tomaten", "1 Dose Tomaten"),
+    (2, "dose", "Tomaten", "2 Dosen Tomaten"),
+    (1, "packung", "Feta", "1 Packung Feta"),
+    (3, "packung", "Feta", "3 Packungen Feta"),
+    (1, "prise", "Salz", "1 Prise Salz"),
+    (2, "prise", "Salz", "2 Prisen Salz"),
 ]
 
 
