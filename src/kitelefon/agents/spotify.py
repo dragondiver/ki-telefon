@@ -380,6 +380,14 @@ _GATTUNGSWOERTER = frozenset(
 )
 _KLAMMERN = re.compile(r"\([^)]*\)|\[[^\]]*\]")
 _APOSTROPHE = re.compile("['\u2019\u00b4`]")
+# An addition with one of these names an edition or a guest, not another piece.
+_AUSGABEWOERTER = frozenset(
+    "remaster remastered live version mono stereo edit remix mix feat featuring".split()
+)
+_FEAT_IM_TITEL = re.compile(r"\s(?:feat\.|featuring)\s.*", re.IGNORECASE)
+# In the artist field: a guest credit, and a backing band ("X and the Y").
+_FEAT_KUENSTLER = re.compile(r"[\s(]+(?:feat\.?|ft\.?|featuring)\s+", re.IGNORECASE)
+_BEGLEITUNG = re.compile(r"\s+(?:and|und|&)\s+(?:the|die|his|her)\s+", re.IGNORECASE)
 
 
 def _normwoerter(text: str) -> list[str]:
@@ -396,9 +404,35 @@ def _normwoerter(text: str) -> list[str]:
 
 
 def _ohne_zusatz(titel: str) -> str:
-    """Title without bracketed parts and without the " - Remastered" kind of suffix."""
-    kurz = _KLAMMERN.sub(" ", titel).split(" - ")[0].strip()
+    """Title without bracketed parts, " - Remastered" kind of suffix and "feat." credit."""
+    kurz = _FEAT_IM_TITEL.sub("", _KLAMMERN.sub(" ", titel).split(" - ")[0]).strip()
     return kurz or titel
+
+
+def _ist_ausgabe(zusatz: str) -> bool:
+    return not _AUSGABEWOERTER.isdisjoint(_WORT.findall(zusatz.casefold()))
+
+
+def _ohne_ausgaben(titel: str) -> str:
+    """Title without the additions that only name an edition or a guest."""
+    text = _KLAMMERN.sub(lambda m: " " if _ist_ausgabe(m.group()) else m.group(), titel)
+    erster, *rest = _FEAT_IM_TITEL.sub("", text).split(" - ")
+    return " - ".join([erster, *(z for z in rest if not _ist_ausgabe(z))])
+
+
+def _widerspricht(wunsch: str, gefunden: str) -> bool:
+    """True if numbers or the wanted title's own additions rule a found title out.
+
+    "No. 5" is not "No. 9", and "Seasons - Spring" is not "Seasons - Winter".
+    Edition additions on either side ("- 2004 Remaster", "(Live)") do not count.
+    """
+    gesucht, da = _ohne_ausgaben(wunsch), _ohne_ausgaben(gefunden)
+    zahlen, zahlen_da = set(re.findall(r"\d+", gesucht)), set(re.findall(r"\d+", da))
+    if zahlen and zahlen_da and not (zahlen <= zahlen_da or zahlen_da <= zahlen):
+        return True
+    zusaetze = _KLAMMERN.findall(gesucht) + _KLAMMERN.sub(" ", gesucht).split(" - ")[1:]
+    woerter = {w for z in zusaetze for w in _normwoerter(z)}
+    return bool(woerter) and len(woerter & set(_normwoerter(gefunden))) * 2 <= len(woerter)
 
 
 def _titel_punkte(wunsch: str, gefunden: str) -> float | None:
@@ -407,12 +441,14 @@ def _titel_punkte(wunsch: str, gefunden: str) -> float | None:
     More than half of the wanted words must occur, and they must make up at
     least half of the found title ("Go" is not "Go Your Own Way"). The found
     title is tried without additions, with its brackets and in full.
+    Contradicting numbers or additions rule it out first.
     """
     gesucht = _normwoerter(_ohne_zusatz(wunsch))
-    if not gesucht:
+    if not gesucht or _widerspricht(wunsch, gefunden):
         return None
     beste: float | None = None
-    for fassung in (_ohne_zusatz(gefunden), gefunden.split(" - ")[0], gefunden):
+    mit_klammern = _FEAT_IM_TITEL.sub("", gefunden.split(" - ")[0])
+    for fassung in (_ohne_zusatz(gefunden), mit_klammern, gefunden):
         woerter = _normwoerter(fassung)
         if "".join(woerter) == "".join(gesucht):
             return 2.0
@@ -424,6 +460,23 @@ def _titel_punkte(wunsch: str, gefunden: str) -> float | None:
 
 
 def _kuenstler_punkte(wunsch: str, namen: list[str]) -> int | None:
+    """Like _namen_punkte, but a main artist alone is enough.
+
+    "X feat. Y" is matched by X. In "X and the Y", X must be a listed artist's
+    whole name: a surname alone would let "Derek and the Dominos" pass as
+    "Bo Derek".
+    """
+    punkte = [_namen_punkte(wunsch, namen)]
+    haupt, *gaeste = _FEAT_KUENSTLER.split(wunsch, maxsplit=1)
+    if gaeste:
+        punkte.append(_namen_punkte(haupt, namen))
+    front, *band = _BEGLEITUNG.split(wunsch, maxsplit=1)
+    if band and any(_normwoerter(front) == _normwoerter(n) for n in namen):
+        punkte.append(1)
+    return max((p for p in punkte if p is not None), default=None)
+
+
+def _namen_punkte(wunsch: str, namen: list[str]) -> int | None:
     """2 for the same name, 1 for a matching one, None for somebody else.
 
     A single wanted word must be the last word of the name (the surname), so a

@@ -448,3 +448,73 @@ async def test_programmierfehler_in_der_suche_bleibt_laut(fake, monkeypatch):
 
     with pytest.raises(RuntimeError):
         await mix(fuellen(fake, 1))
+
+
+@pytest.mark.parametrize(
+    "kuenstler, gefunden",
+    [
+        ("Daft Punk feat. Pharrell Williams", ["Daft Punk", "Pharrell Williams", "Nile Rodgers"]),
+        ("Daft Punk ft. Pharrell Williams", ["Daft Punk", "Pharrell Williams", "Nile Rodgers"]),
+        ("Jay-Z feat. Alicia Keys", ["JAY-Z", "Alicia Keys"]),
+        ("Eminem featuring Dido", ["Eminem", "Dido"]),
+        ("Major Lazer feat. DJ Snake and MØ", ["Major Lazer", "DJ Snake", "MØ"]),
+        ("Daft Punk feat. Somebody Else", ["Daft Punk"]),
+        ("Prince and the Revolution", ["Prince"]),
+    ],
+)
+def test_hauptkuenstler_genuegt(kuenstler, gefunden):
+    items = [track("x", "Lied", *gefunden)]
+
+    assert _passender_treffer("Lied", kuenstler, items) == items[0]
+
+
+@pytest.mark.parametrize(
+    "kuenstler, gefunden",
+    [
+        ("Johnny Cash feat. June Carter", "Johnny Mathis"),
+        ("John Williams featuring Somebody", "John Denver"),
+        ("Derek and the Dominos", "Bo Derek"),
+    ],
+)
+def test_falscher_hauptkuenstler_wird_verworfen(kuenstler, gefunden):
+    assert _passender_treffer("Lied", kuenstler, [track("x", "Lied", gefunden)]) is None
+
+
+@pytest.mark.parametrize(
+    "titel, gefunden",
+    [
+        ("Symphony No. 5", "Symphony No. 9"),
+        ("Symphony No. 5", "Symphony No. 9 - 2005 Remaster"),
+        ("The Four Seasons - Spring", "The Four Seasons - Winter"),
+        ("Peer Gynt Suite (Morning Mood)", "Peer Gynt Suite (In the Hall of the Mountain King)"),
+    ],
+)
+def test_andere_nummer_oder_anderer_satz_wird_verworfen(titel, gefunden):
+    assert _passender_treffer(titel, "Band", [track("x", gefunden, "Band")]) is None
+
+
+@pytest.mark.parametrize(
+    "titel, gefunden",
+    [
+        ("The Good, the Bad and the Ugly", "The Good, The Bad And The Ugly - 2004 Remaster"),
+        ("Symphony No. 5", "Symphony No. 5 - 2012 Remaster"),
+        ("Song 2", "Song 2 - 2012 Remaster"),
+        ("Paint It Black - Remastered 2011", "Paint It Black"),
+        ("Paint It Black - Remastered 2011", "Paint It Black - 2004 Remaster"),
+        ("Paint It Black (Live)", "Paint It Black"),
+        ("The Four Seasons - Spring", "The Four Seasons - Spring"),
+        ("Get Lucky", "Get Lucky (feat. Pharrell Williams)"),
+        ("Stan", "Stan feat. Dido"),
+        ("Get Lucky (feat. Pharrell Williams)", "Get Lucky - Radio Edit"),
+    ],
+)
+def test_zusaetze_die_nicht_stoeren(titel, gefunden):
+    items = [track("x", gefunden, "Band")]
+
+    assert _passender_treffer(titel, "Band", items) == items[0]
+
+
+def test_gattungswoerter_allein_machen_keinen_kuenstler():
+    items = [track("x", "Lied", "Vienna Chamber Orchestra")]
+
+    assert _passender_treffer("Lied", "Berlin Chamber Orchestra", items) is None
