@@ -1,13 +1,16 @@
 """Warns before a Spotify login runs out (#117).
 
 Spotify ends a refresh token 180 days after the login, and a refresh does not
-extend that (developer.spotify.com/blog/2026-06-18-refresh-token-expiration).
+extend that
+(https://developer.spotify.com/documentation/web-api/tutorials/refreshing-tokens).
 The API does not tell the login date, so scripts/spotify_auth.py writes it to
 spotify_logins.json, next to the token files: {"account": "YYYY-MM-DD"}.
 
 In the last 14 days, the first successful music request of a day with an
-account gets one German sentence appended to its `ack`. Without a usable date
-there is no warning and no error.
+account gets one German sentence appended to its `ack`. The same sentence is
+also alone in `warnung`, for callers that build their own announcement and drop
+`ack` (rundfunk, "music for the recipe"). Without a usable date there is no
+warning and no error.
 """
 
 from __future__ import annotations
@@ -32,7 +35,7 @@ _MONTHS = (
 # The account that started playback during the current request.
 _played: ContextVar[str | None] = ContextVar("spotify_played", default=None)
 _warned: dict[str, date] = {}
-_unusable_logged = False
+_unusable_logged: set[str] = set()
 
 
 def _today() -> date:
@@ -53,7 +56,7 @@ def records_playback(play):
 
 
 def warns_before_expiry(handler):
-    """Decorator for the spotify_play handler: appends the warning to `ack`."""
+    """Decorator for the spotify_play handler: adds the warning to the result."""
 
     @functools.wraps(handler)
     async def wrapper(args: dict) -> dict:
@@ -63,7 +66,7 @@ def warns_before_expiry(handler):
         if result.get("ok") and account:
             sentence = _warning(account)
             if sentence:
-                result = {**result, "ack": f"{result['ack']} {sentence}"}
+                result = {**result, "ack": f"{result['ack']} {sentence}", "warnung": sentence}
         return result
 
     return wrapper
@@ -77,12 +80,11 @@ def _read() -> dict:
 
 
 def _login_date(account: str) -> date | None:
-    global _unusable_logged
     try:
         return date.fromisoformat(_read()[account])
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        if not _unusable_logged:
-            _unusable_logged = True
+        if account not in _unusable_logged:
+            _unusable_logged.add(account)
             log.info(
                 "no Spotify login date for '%s' in %s, no expiry warning (%s)",
                 account,
@@ -106,7 +108,7 @@ def _warning(account: str) -> str | None:
     log.warning("Spotify login for '%s' runs out on %s", account, expiry.isoformat())
     return (
         f"Übrigens: Die Spotify-Anmeldung für {account.capitalize()} läuft am {day} ab "
-        f"und muss am Rechner erneuert werden."
+        f"und muss am Rechner neu eingerichtet werden."
     )
 
 

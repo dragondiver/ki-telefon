@@ -6,6 +6,7 @@ eingeloggt, einmal mit dem deiner Frau. Jeder Lauf legt eine Token-Datei an
 
 Spotify lässt eine Anmeldung nach 180 Tagen ablaufen, danach braucht jedes
 Konto einen neuen Lauf. Das Telefon sagt in den letzten 14 Tagen Bescheid.
+https://developer.spotify.com/documentation/web-api/tutorials/refreshing-tokens
 
 Ablauf:
   1. Spotify Developer Dashboard -> deine App -> Settings:

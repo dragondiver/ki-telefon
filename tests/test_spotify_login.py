@@ -16,7 +16,7 @@ LOGIN = date(2026, 9, 16)
 EVOKE = {"id": "e", "name": "Evoke Play", "type": "Speaker"}
 SENTENCE = (
     "Übrigens: Die Spotify-Anmeldung für Otto läuft am 15. März ab "
-    "und muss am Rechner erneuert werden."
+    "und muss am Rechner neu eingerichtet werden."
 )
 WISH = {"playlist": "Mixtape", "wer": "Otto"}
 
@@ -33,7 +33,7 @@ def clock(monkeypatch, tmp_path):
     clock = Clock()
     monkeypatch.setattr(spotify_login, "_today", clock)
     monkeypatch.setattr(spotify_login, "_warned", {})
-    monkeypatch.setattr(spotify_login, "_unusable_logged", False)
+    monkeypatch.setattr(spotify_login, "_unusable_logged", set())
     monkeypatch.setattr(spotify_login, "LOGINS_PATH", tmp_path / "spotify_logins.json")
     monkeypatch.setattr(spotify, "KNOWN_ACCOUNTS", ["otto", "paula"])
     monkeypatch.setattr(spotify, "_accounts", {})
@@ -105,6 +105,8 @@ async def test_warns_only_in_the_last_14_days(clock, day, warns):
     assert result["ack"].startswith("Spiele Mixtape für Otto")
     assert result["ack"].endswith(SENTENCE) is warns
     assert ("Übrigens" in result["ack"]) is warns
+    assert result.get("warnung") == (SENTENCE if warns else None)
+    assert ("warnung" in result) is warns
 
 
 async def test_warns_once_a_day_per_account_and_logs_it(clock, caplog):
@@ -115,7 +117,7 @@ async def test_warns_once_a_day_per_account_and_logs_it(clock, caplog):
     other = await handle_spotify_play({**WISH, "wer": "Paula", "kind": "playlist"})
 
     assert "Otto" in first["ack"] and "Übrigens" in first["ack"]
-    assert "Übrigens" not in second["ack"]
+    assert "Übrigens" not in second["ack"] and "warnung" not in second
     assert "Anmeldung für Paula" in other["ack"]
     warnings = [r for r in caplog.records if r.name == spotify_login.__name__]
     assert [r.levelno for r in warnings] == [logging.WARNING, logging.WARNING]
@@ -170,7 +172,7 @@ async def test_a_failed_wish_does_not_use_up_the_day(monkeypatch):
     ],
     ids=["missing", "broken", "list", "empty", "other_account", "no_date", "number"],
 )
-async def test_without_a_usable_date_there_is_one_log_line_and_no_warning(content, caplog):
+async def test_without_a_usable_date_there_is_one_log_line_per_account(content, caplog):
     if content is not None:
         _logins(content)
     caplog.set_level(logging.DEBUG, logger=spotify_login.__name__)
@@ -180,8 +182,20 @@ async def test_without_a_usable_date_there_is_one_log_line_and_no_warning(conten
 
     for result in (first, second):
         assert result["ok"] is True and "Übrigens" not in result["ack"]
+        assert "warnung" not in result
     lines = [r for r in caplog.records if r.name == spotify_login.__name__]
     assert [r.levelno for r in lines] == [logging.INFO]
+
+
+async def test_each_account_without_a_date_is_logged_once(caplog):
+    caplog.set_level(logging.DEBUG, logger=spotify_login.__name__)
+
+    for wer in ("Otto", "Paula", "Otto", "Paula"):
+        await handle_spotify_play({**WISH, "wer": wer, "kind": "track", "playlist": "Dreams"})
+
+    lines = [r.getMessage() for r in caplog.records if r.name == spotify_login.__name__]
+    assert len(lines) == 2
+    assert "'otto'" in lines[0] and "'paula'" in lines[1]
 
 
 # --- scripts/spotify_auth.py ---------------------------------------------

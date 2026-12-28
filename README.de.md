@@ -180,13 +180,14 @@ abgelaufen. Der Flow läuft auf dem Mac, weil der Pi keinen Browser hat.
 
 Spotify lässt ein Refresh-Token 180 Tage nach der Anmeldung ablaufen. Ein Refresh
 verlängert die Frist nicht
-([Spotify](https://developer.spotify.com/blog/2026-06-18-refresh-token-expiration)).
+([Spotify](https://developer.spotify.com/documentation/web-api/tutorials/refreshing-tokens)).
 Jedes Konto braucht seine eigene Anmeldung. Das Skript schreibt das Datum der
 Anmeldung in `spotify_logins.json` neben den Token-Dateien (kein Geheimnis,
-gitignored), in der Form `{"konto2": "2026-12-28"}`. In den letzten 14 Tagen sagt
-das Telefon, wann die Anmeldung endet: je Konto einmal am Tag, nach dem ersten
-Musikwunsch, der klappt. Bei einer Anmeldung, die älter ist als diese Datei,
-trägst du die Zeile von Hand ein. Ohne Datum gibt es keine Warnung.
+gitignored), in der Form `{"konto2": "2026-12-28"}`. In den letzten 14 Tagen sagen
+das Telefon und Elektra, wann die Anmeldung endet: je Konto einmal am Tag, nach
+dem ersten Musikwunsch, der klappt. Bei einer Anmeldung, die älter ist als diese
+Datei, trägst du die Zeile von Hand in die Datei auf dem Mac ein und kopierst die
+Datei dann auf den Pi. Ohne Datum gibt es keine Warnung.
 
 ```bash
 # 1. Im Browser bei Spotify ausloggen oder ein privates Fenster nehmen,

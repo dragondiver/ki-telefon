@@ -248,6 +248,7 @@ Refresh-Tokens). Vom Mac kopiert:
 scp ~/Development/ki-telefon/token_florian.json \
     ~/Development/ki-telefon/token_paula.json \
     ~/Development/ki-telefon/playlists.json \
+    ~/Development/ki-telefon/spotify_logins.json \
     kitelefon.local:~/telefon-ai/
 ```
 

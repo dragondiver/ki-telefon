@@ -176,15 +176,16 @@ You see it in the journal: `Spotify-Token-Refresh für 'konto2' fehlgeschlagen
 (HTTP 400): invalid_grant`. On the phone, the AI says that the login has
 expired. The flow runs on the Mac, because the Pi has no browser.
 
-Spotify ends a refresh token 180 days after the login, and a refresh does not
-extend this
-([Spotify](https://developer.spotify.com/blog/2026-06-18-refresh-token-expiration)).
+Spotify ends a refresh token 180 days after the login. A refresh does not make
+this time longer
+([Spotify](https://developer.spotify.com/documentation/web-api/tutorials/refreshing-tokens)).
 Each account needs its own login. The script writes the date of the login to
 `spotify_logins.json` next to the token files (no secret, gitignored), in the
-form `{"konto2": "2026-12-28"}`. In the last 14 days, the phone says when the
-login ends: once a day for each account, after the first music request that
-works. For a login that is older than this file, add the line by hand. Without
-a date there is no warning.
+form `{"konto2": "2026-12-28"}`. In the last 14 days, the phone and Elektra say
+when the login ends: once a day for each account, after the first music request
+that works. For a login that is older than this file, add the line by hand to
+the file on the Mac, then copy the file to the Pi. Without a date there is no
+warning.
 
 ```bash
 # 1. Log out of Spotify in the browser or use a private window,

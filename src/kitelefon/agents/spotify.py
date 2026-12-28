@@ -633,7 +633,7 @@ class SpotifyAccount:
         data["refresh_token"] = new_token
         tmp = self._token_path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(data, indent=2))
-        tmp.chmod(0o600)  # langlebiges Refresh-Token: nicht world-readable
+        tmp.chmod(0o600)  # Refresh-Token: nicht world-readable
         tmp.replace(self._token_path)
         log.debug("rotated refresh token persisted for %s", self.account)
 
