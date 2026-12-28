@@ -166,8 +166,22 @@ class NetzAudioIO:
         except Exception as exc:  # noqa: BLE001 — Netz, DNS, Handshake: alles ein Fehler
             raise VerleihFehler(f"keine Verbindung zu {self._url}: {exc}") from exc
         try:
+            return await self._verleihen(ws)
+        except asyncio.CancelledError:
+            # Aufgelegt, waehrend wir auf die Bridge warten (#101): self._ws ist
+            # noch leer, stop() faende nichts. Die Verbindung hier schliessen,
+            # dann gibt die Bridge das Geraet frei.
+            await self._schliessen(ws)
+            raise
+
+    async def _verleihen(self, ws: Any) -> Any:
+        """`verleihen` schicken und die Antwort der Bridge auswerten."""
+        try:
             await ws.send(json.dumps({"type": "verleihen"}))
-            antwort = await asyncio.wait_for(ws.recv(), self._verleih_timeout_s)
+            # asyncio.timeout statt wait_for: unter Python 3.11 verschluckt
+            # wait_for den Abbruch, wenn die Antwort im selben Moment eintrifft.
+            async with asyncio.timeout(self._verleih_timeout_s):
+                antwort = await ws.recv()
         except TimeoutError as exc:
             await self._schliessen(ws)
             raise VerleihFehler("Bridge antwortet nicht auf verleihen") from exc
@@ -270,8 +284,26 @@ class NetzAudioIO:
 
     @staticmethod
     async def _schliessen(ws: Any) -> None:
-        with contextlib.suppress(Exception):
-            await asyncio.wait_for(ws.close(), ZURUECKGEBEN_TIMEOUT_S)
+        """Verbindung schliessen, hoechstens ZURUECKGEBEN_TIMEOUT_S lang.
+
+        Laeuft auch dann zu Ende, wenn der Aufrufer (noch einmal) abgebrochen
+        wird: beim Auflegen kommt der Abbruch zweimal. Er wird danach
+        weitergereicht.
+        """
+
+        async def schliessen() -> None:
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(ws.close(), ZURUECKGEBEN_TIMEOUT_S)
+
+        task = asyncio.ensure_future(schliessen())
+        abbruch: asyncio.CancelledError | None = None
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError as exc:
+                abbruch = exc
+        if abbruch is not None:
+            raise abbruch
 
     # --- Client → Bridge ----------------------------------------------------------
     async def play(self, pcm: bytes) -> None:

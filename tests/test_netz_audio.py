@@ -24,8 +24,10 @@ LAUT = b"\x00\x10" * 1440  # 60 ms mit Pegel 4096
 class FakeBridge:
     """Ein Verleih-Endpunkt wie in rundfunk: nimmt genau einen Client an."""
 
-    def __init__(self, *, besetzt: str | None = None):
+    def __init__(self, *, besetzt: str | None = None, stumm: bool = False):
         self.besetzt = besetzt
+        self.stumm = stumm  # nimmt `verleihen` an und antwortet nie
+        self.angefragt = asyncio.Event()
         self.empfangen: list[bytes | str] = []  # alles vom Client nach `verleihen`
         self.verliehen = asyncio.Event()
         self.geschlossen = asyncio.Event()
@@ -49,6 +51,11 @@ class FakeBridge:
             return
         erste = json.loads(await ws.recv())
         assert erste == {"type": "verleihen"}
+        self.angefragt.set()
+        if self.stumm:
+            await ws.wait_closed()
+            self.geschlossen.set()
+            return
         if self.besetzt is not None:
             await ws.send(json.dumps({"type": "besetzt", "grund": self.besetzt}))
             await ws.close()
@@ -300,3 +307,100 @@ async def test_kaputte_frames_und_nachrichten_beenden_den_verleih_nicht(caplog):
         warnungen = [r for r in caplog.records if "verworfen" in r.getMessage()]
         assert 1 <= len(warnungen) < 20, "Log wird nicht geflutet"
         await audio.stop()
+
+
+# --- Abbruch waehrend des Leihens (#101) ---------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_abbruch_beim_warten_auf_die_bridge_schliesst_die_verbindung():
+    """Auflegen, waehrend die Antwort auf `verleihen` aussteht: die Bridge muss
+    das Ende der Verbindung sehen, sonst bleibt das Geraet verliehen."""
+    async with FakeBridge(stumm=True) as bridge:
+        audio = NetzAudioIO(bridge.url, TOKEN)
+        task = asyncio.create_task(audio.start_output())
+        await asyncio.wait_for(bridge.angefragt.wait(), 2.0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await asyncio.wait_for(bridge.geschlossen.wait(), 2.0)
+        assert not audio.verbunden
+
+
+class HandWs:
+    """WebSocket von Hand: der Test bestimmt, wann send/recv/close fertig sind."""
+
+    def __init__(self, *, send_haengt: bool = False, close_haengt: bool = False):
+        self.send_haengt = send_haengt
+        self.close_haengt = close_haengt
+        self.sendet = asyncio.Event()
+        self.wartet = asyncio.Event()
+        self.schliesst = asyncio.Event()
+        self.close_weiter = asyncio.Event()
+        self.zu = False
+        self.antwort: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+
+    async def send(self, daten) -> None:
+        self.sendet.set()
+        if self.send_haengt:
+            await asyncio.Event().wait()
+
+    async def recv(self) -> str:
+        self.wartet.set()
+        return await self.antwort
+
+    async def close(self) -> None:
+        self.schliesst.set()
+        if self.close_haengt:
+            await self.close_weiter.wait()
+        self.zu = True
+
+
+def _hand_audio(ws: HandWs) -> NetzAudioIO:
+    async def verbinden(url, headers):
+        return ws
+
+    return NetzAudioIO("ws://bridge/verleih", TOKEN, verbinden=verbinden)
+
+
+@pytest.mark.asyncio
+async def test_abbruch_beim_senden_von_verleihen_schliesst():
+    ws = HandWs(send_haengt=True)
+    task = asyncio.create_task(_hand_audio(ws).start_output())
+    await asyncio.wait_for(ws.sendet.wait(), 2.0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert ws.zu
+
+
+@pytest.mark.asyncio
+async def test_abbruch_nach_verliehen_aber_vor_dem_merken_schliesst():
+    """Die Antwort ist da, der Task aber noch nicht wieder dran."""
+    ws = HandWs()
+    audio = _hand_audio(ws)
+    task = asyncio.create_task(audio.start_output())
+    await asyncio.wait_for(ws.wartet.wait(), 2.0)
+    ws.antwort.set_result(json.dumps({"type": "verliehen"}))
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert ws.zu
+    assert not audio.verbunden
+
+
+@pytest.mark.asyncio
+async def test_zweiter_abbruch_unterbricht_das_schliessen_nicht():
+    """Beim Auflegen wird der Sitzungs-Task zweimal abgebrochen."""
+    ws = HandWs(close_haengt=True)
+    task = asyncio.create_task(_hand_audio(ws).start_output())
+    await asyncio.wait_for(ws.wartet.wait(), 2.0)
+    task.cancel()
+    await asyncio.wait_for(ws.schliesst.wait(), 2.0)
+    task.cancel()
+    await asyncio.sleep(0.05)
+    assert not task.done()
+    ws.close_weiter.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert ws.zu
