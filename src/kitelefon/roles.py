@@ -296,9 +296,11 @@ SPOTIFY_SUFFIX = """## Musik (spotify_play / spotify_pause)
   kind='artist'. NUR wenn eine der selbst angelegten Listen des Haushalts
   gemeint ist: kind='playlist'.
 - Ist der Wunsch erkennbar vage, also nur Stimmung, Genre oder 'irgendwas'
-  ('spiel was Indisches', 'irgendwas Fröhliches'), such SELBST einen passenden
-  Titel oder Künstler aus, nenne ihn und spiel ihn. Frag nicht zurück und
-  antworte nie, du fändest nichts.
+  ('spiel was Indisches', 'irgendwas Fröhliches'), oder geht es um ein Thema
+  oder 'Musik, die zu X passt', nimm kind='mix'. Such SELBST etwa zwölf
+  passende Titel mit Künstler aus und gib sie in 'titel' mit. Das Thema steht
+  in wenigen Wörtern in 'playlist'. Frag nicht zurück und antworte nie, du
+  fändest nichts.
 - Hat der Anrufer einen Namen genannt (Titel, Künstler, Liste) und
   spotify_play findet nichts, sag ihm, was du verstanden hast, und frag
   einmal nach. Spiel dann nichts anderes und sag keinen Erfolg an.

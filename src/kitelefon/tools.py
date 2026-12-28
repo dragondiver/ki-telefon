@@ -94,16 +94,19 @@ SPOTIFY_PLAY_TOOL_SCHEMA: dict[str, Any] = {
     "name": "spotify_play",
     "description": (
         "Startet Musik per Spotify Connect auf dem Evoke Play (Vorgabe) "
-        "oder auf der Anlage. Drei Arten: "
+        "oder auf der Anlage. Vier Arten: "
         "kind='track' für ein bestimmtes Stück ('spiel Bohemian Rhapsody'), "
         "kind='artist' für einen Künstler ('spiel was von Queen') — dann "
         "laufen dessen Top-Tracks, kind='playlist' für eine der eigenen "
-        "Playlists des Haushalts. WICHTIG: Playlists sind nur die selbst "
+        "Playlists des Haushalts, kind='mix' für Stimmung, Genre, Thema oder "
+        "'Musik, die zu X passt'. WICHTIG: Playlists sind nur die selbst "
         "angelegten Listen der beiden Konten. Ein Musikwunsch, der keine "
-        "davon meint, ist ein 'track' oder ein 'artist', niemals eine "
-        "Playlist. Ist der Wunsch vage ('irgendwas Indisches', 'was "
-        "Fröhliches'), wähle SELBST einen konkreten Titel oder Künstler, "
-        "nenne ihn im Gespräch und rufe damit auf — frage nicht zurück. "
+        "davon meint, ist ein 'track', ein 'artist' oder ein 'mix', niemals "
+        "eine Playlist. Ist der Wunsch vage ('irgendwas Indisches', 'was "
+        "Fröhliches') oder ein Thema, nimm 'mix'. Nenne SELBST etwa zwölf "
+        "passende Stücke im Feld 'titel' und rufe damit auf. Frage nicht zurück. "
+        "Hat der Anrufer den Titel, Künstler oder Listennamen genannt, der "
+        "laufen soll, bleibt es bei 'track', 'artist' oder 'playlist'. "
         "Wenn aus dem Gespräch klar ist, wer anruft (Begrüßung oder "
         "Selbstnennung), Vornamen in 'wer' mitgeben für die Kontowahl. "
         "Sonst 'wer' weglassen. Der Lautsprecher ('auf dem Evoke', 'auf der "
@@ -121,13 +124,29 @@ SPOTIFY_PLAY_TOOL_SCHEMA: dict[str, Any] = {
                     "kind='artist' der Künstlername, bei kind='playlist' "
                     "Name oder Namensteil der Playlist. Übergib den Namen, den "
                     "der Anrufer genannt hat, ohne Füllwörter wie 'spiel', "
-                    "'auf Spotify' oder den Lautsprecher."
+                    "'auf Spotify' oder den Lautsprecher. Bei kind='mix' steht "
+                    "hier das Thema in wenigen Wörtern ('Clint Eastwood')."
                 ),
             },
             "kind": {
                 "type": "string",
-                "enum": ["playlist", "artist", "track"],
+                "enum": ["playlist", "artist", "track", "mix"],
                 "description": "Art der Wiedergabe. Default 'playlist'.",
+            },
+            "titel": {
+                "type": "array",
+                "description": (
+                    "Nur bei kind='mix', dann nötig: etwa zwölf Stücke, die du "
+                    "selbst passend zum Wunsch aussuchst, in Abspielreihenfolge."
+                ),
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "titel": {"type": "string", "description": "Name des Stücks."},
+                        "kuenstler": {"type": "string", "description": "Name des Künstlers."},
+                    },
+                    "required": ["titel", "kuenstler"],
+                },
             },
             "wer": {
                 "type": "string",

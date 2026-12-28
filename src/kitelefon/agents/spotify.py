@@ -22,6 +22,7 @@ import logging
 import os
 import re
 import time
+import unicodedata
 from pathlib import Path
 
 import httpx
@@ -352,6 +353,186 @@ def _kuerzel_im_wunsch(query: str, kandidat: str) -> bool:
 # Wie viele Treffer die Titelsuche holt, um daraus den passenden zu waehlen.
 TRACK_KANDIDATEN = 10
 
+# kind='mix' (#116): at most this many titles, this many searches at once, and
+# this long for the whole search phase. Someone is waiting on the line, and
+# Elektra's remote call has to cover the play and _verify_playback as well.
+MIX_MAX_TITEL = 15
+MIX_PARALLEL = 4
+MIX_SUCHFRIST_S = 8.0
+
+# Unlike after an unknown name from the caller, the model picked these titles
+# itself, so it may try once more without asking.
+MIX_NICHTS_GEFUNDEN_HINWEIS = (
+    "Es läuft nichts. Wähle einmal andere Titel und ruf spotify_play noch einmal "
+    "mit kind='mix' auf. Findet sich wieder nichts, sag dem Anrufer ehrlich, dass "
+    "es nicht geklappt hat."
+)
+
+# Words that prove nothing about a match.
+_FUELLWOERTER = frozenset(
+    "a an the and of on in to for from with der die das ein eine und von "
+    "le la les el los las il".split()
+)
+# Kinds of ensemble: sharing only these does not make it the same artist.
+_GATTUNGSWOERTER = frozenset(
+    "orchestra orchester orchestre orquesta band ensemble choir chorus chor "
+    "group trio quartet quintet singers".split()
+)
+_KLAMMERN = re.compile(r"\([^)]*\)|\[[^\]]*\]")
+_APOSTROPHE = re.compile("['\u2019\u00b4`]")
+# An addition with one of these names an edition or a guest, not another piece.
+_AUSGABEWOERTER = frozenset(
+    "remaster remastered live version mono stereo edit remix mix feat featuring".split()
+)
+_FEAT_IM_TITEL = re.compile(r"\s(?:feat\.|featuring)\s.*", re.IGNORECASE)
+# In the artist field: a guest credit, and a backing band ("X and the Y").
+_FEAT_KUENSTLER = re.compile(r"[\s(]+(?:feat\.?|ft\.?|featuring)\s+", re.IGNORECASE)
+_BEGLEITUNG = re.compile(r"\s+(?:and|und|&)\s+(?:the|die|his|her)\s+", re.IGNORECASE)
+
+
+def _normwoerter(text: str) -> list[str]:
+    """Comparable words: no case, accents, apostrophes or filler words.
+
+    "ae", "oe" and "ue" collapse to the vowel, so that "Aerzte", "Ärzte" and
+    "Arzte" are equal. Both sides go through here, so "blue" still equals "blue".
+    """
+    zerlegt = unicodedata.normalize("NFKD", _APOSTROPHE.sub("", text).casefold())
+    glatt = "".join(z for z in zerlegt if not unicodedata.combining(z))
+    glatt = re.sub(r"([aou])e", r"\1", glatt)
+    woerter = _WORT.findall(glatt)
+    return [w for w in woerter if w not in _FUELLWOERTER] or woerter
+
+
+def _ohne_zusatz(titel: str) -> str:
+    """Title without bracketed parts, " - Remastered" kind of suffix and "feat." credit."""
+    kurz = _FEAT_IM_TITEL.sub("", _KLAMMERN.sub(" ", titel).split(" - ")[0]).strip()
+    return kurz or titel
+
+
+def _ist_ausgabe(zusatz: str) -> bool:
+    return not _AUSGABEWOERTER.isdisjoint(_WORT.findall(zusatz.casefold()))
+
+
+def _ohne_ausgaben(titel: str) -> str:
+    """Title without the additions that only name an edition or a guest."""
+    text = _KLAMMERN.sub(lambda m: " " if _ist_ausgabe(m.group()) else m.group(), titel)
+    erster, *rest = _FEAT_IM_TITEL.sub("", text).split(" - ")
+    return " - ".join([erster, *(z for z in rest if not _ist_ausgabe(z))])
+
+
+def _widerspricht(wunsch: str, gefunden: str) -> bool:
+    """True if numbers or the wanted title's own additions rule a found title out.
+
+    "No. 5" is not "No. 9", and "Seasons - Spring" is not "Seasons - Winter".
+    Edition additions on either side ("- 2004 Remaster", "(Live)") do not count.
+    """
+    gesucht, da = _ohne_ausgaben(wunsch), _ohne_ausgaben(gefunden)
+    zahlen, zahlen_da = set(re.findall(r"\d+", gesucht)), set(re.findall(r"\d+", da))
+    if zahlen and zahlen_da and not (zahlen <= zahlen_da or zahlen_da <= zahlen):
+        return True
+    zusaetze = _KLAMMERN.findall(gesucht) + _KLAMMERN.sub(" ", gesucht).split(" - ")[1:]
+    woerter = {w for z in zusaetze for w in _normwoerter(z)}
+    return bool(woerter) and len(woerter & set(_normwoerter(gefunden))) * 2 <= len(woerter)
+
+
+def _titel_punkte(wunsch: str, gefunden: str) -> float | None:
+    """How well a found title fits the wanted one, None if it does not.
+
+    More than half of the wanted words must occur, and they must make up at
+    least half of the found title ("Go" is not "Go Your Own Way"). The found
+    title is tried without additions, with its brackets and in full.
+    Contradicting numbers or additions rule it out first.
+    """
+    gesucht = _normwoerter(_ohne_zusatz(wunsch))
+    if not gesucht or _widerspricht(wunsch, gefunden):
+        return None
+    beste: float | None = None
+    mit_klammern = _FEAT_IM_TITEL.sub("", gefunden.split(" - ")[0])
+    for fassung in (_ohne_zusatz(gefunden), mit_klammern, gefunden):
+        woerter = _normwoerter(fassung)
+        if "".join(woerter) == "".join(gesucht):
+            return 2.0
+        gemeinsam = set(gesucht) & set(woerter)
+        anteil = len(gemeinsam) / len(set(gesucht))
+        if anteil > 0.5 and len(gemeinsam) * 2 >= len(set(woerter)):
+            beste = max(anteil, beste or 0.0)
+    return beste
+
+
+def _kuenstler_punkte(wunsch: str, namen: list[str]) -> int | None:
+    """Like _namen_punkte, but a main artist alone is enough.
+
+    "X feat. Y" is matched by X. In "X and the Y", X must be a listed artist's
+    whole name: a surname alone would let "Derek and the Dominos" pass as
+    "Bo Derek".
+    """
+    punkte = [_namen_punkte(wunsch, namen)]
+    haupt, *gaeste = _FEAT_KUENSTLER.split(wunsch, maxsplit=1)
+    if gaeste:
+        punkte.append(_namen_punkte(haupt, namen))
+    front, *band = _BEGLEITUNG.split(wunsch, maxsplit=1)
+    if band and any(_normwoerter(front) == _normwoerter(n) for n in namen):
+        punkte.append(1)
+    return max((p for p in punkte if p is not None), default=None)
+
+
+def _namen_punkte(wunsch: str, namen: list[str]) -> int | None:
+    """2 for the same name, 1 for a matching one, None for somebody else.
+
+    A single wanted word must be the last word of the name (the surname), so a
+    first name alone does not match. Of several words, more than half must
+    occur, or all of them across the listed artists. Kinds of ensemble are
+    left out of both sides.
+    """
+
+    def kern(text: str) -> list[str]:
+        woerter = _normwoerter(text)
+        return [w for w in woerter if w not in _GATTUNGSWOERTER] or woerter
+
+    gesucht = kern(wunsch)
+    if not gesucht:
+        return None
+    ganz = "".join(_normwoerter(wunsch))
+    if any("".join(_normwoerter(n)) == ganz for n in namen):
+        return 2
+    alle: set[str] = set()
+    for name in namen:
+        woerter = kern(name)
+        if not woerter:
+            continue
+        alle |= set(woerter)
+        if "".join(woerter) == "".join(gesucht):
+            return 1
+        if len(gesucht) == 1:
+            if woerter[-1] == gesucht[0]:
+                return 1
+        elif len(set(gesucht) & set(woerter)) * 2 > len(set(gesucht)):
+            return 1
+    if len(gesucht) > 1 and set(gesucht) <= alle:
+        return 1
+    return None
+
+
+def _passender_treffer(titel: str, kuenstler: str, items: list[dict]) -> dict | None:
+    """The candidate whose title AND artist match, or None.
+
+    The closest artist wins, then the closest title, then Spotify's order.
+    """
+    bester: dict | None = None
+    beste_punkte = (0, 0.0)
+    for t in items:
+        titel_punkte = _titel_punkte(titel, t.get("name", ""))
+        if titel_punkte is None:
+            continue
+        namen = [a.get("name", "") for a in t.get("artists", [])]
+        kuenstler_punkte = _kuenstler_punkte(kuenstler, namen)
+        if kuenstler_punkte is None:
+            continue
+        punkte = (kuenstler_punkte, titel_punkte)
+        if punkte > beste_punkte:
+            bester, beste_punkte = t, punkte
+    return bester
+
 
 def _beste_wahl(query: str, items: list[dict]) -> dict:
     """Aus Spotifys Trefferliste den Titel waehlen, der zum Wunsch passt.
@@ -636,8 +817,8 @@ class SpotifyAccount:
         log.info("[%s] playing %s on %s", self.account, uris, device_name)
         return True
 
-    async def find_track(self, client: httpx.AsyncClient, query: str) -> dict | None:
-        """Einzelnen Titel suchen. Gibt uri, name, artists und vorlesbare Bezeichnung zurück."""
+    async def search_tracks(self, client: httpx.AsyncClient, query: str) -> list[dict]:
+        """Spotify's candidates for a track search, in Spotify's order."""
         r = await client.get(
             f"{API}/search",
             headers=await self._headers(client),
@@ -645,7 +826,11 @@ class SpotifyAccount:
             timeout=15,
         )
         r.raise_for_status()
-        items = r.json().get("tracks", {}).get("items", [])
+        return r.json().get("tracks", {}).get("items", [])
+
+    async def find_track(self, client: httpx.AsyncClient, query: str) -> dict | None:
+        """Einzelnen Titel suchen. Gibt uri, name, artists und vorlesbare Bezeichnung zurück."""
+        items = await self.search_tracks(client, query)
         if not items:
             return None
         t = _beste_wahl(query, items)
@@ -936,6 +1121,189 @@ async def _play_track(query: str, wer: str, geraet: str = STANDARD_GERAET) -> di
     return {"ok": False, "ack": "Kein Konto eingerichtet."}
 
 
+def _mix_wuensche(roh: object) -> tuple[list[tuple[str, str]], list[str]]:
+    """The model's `titel` list as (title, artist) pairs, plus what was dropped.
+
+    Dropped are unusable entries and the titles beyond MIX_MAX_TITEL.
+    """
+    if not isinstance(roh, list):
+        if roh is not None:
+            log.warning("mix: 'titel' ist keine Liste: %.80r", roh)
+        return [], []
+    wuensche: list[tuple[str, str]] = []
+    kaputt: list[str] = []
+    for eintrag in roh:
+        werte = []
+        if isinstance(eintrag, dict):
+            for feld in ("titel", "kuenstler"):
+                wert = eintrag.get(feld)
+                if isinstance(wert, str):
+                    werte.append(_ohne_geraetenamen(wert))
+        if len(werte) == 2 and all(werte):
+            wuensche.append((werte[0], werte[1]))
+        else:
+            log.warning("mix: unbrauchbarer Eintrag übersprungen: %.80r", eintrag)
+            kaputt.append(f"unbrauchbarer Eintrag: {eintrag!r}"[:80])
+    if len(wuensche) > MIX_MAX_TITEL:
+        log.warning(
+            "mix: %d Titel, gekürzt auf %d, weggelassen: %s",
+            len(wuensche),
+            MIX_MAX_TITEL,
+            wuensche[MIX_MAX_TITEL:],
+        )
+        kaputt += [f"'{t}' von {k}" for t, k in wuensche[MIX_MAX_TITEL:]]
+    return wuensche[:MIX_MAX_TITEL], kaputt
+
+
+async def _suche_mix(
+    client: httpx.AsyncClient, acct: SpotifyAccount, wuensche: list[tuple[str, str]]
+) -> tuple[list[dict | None], int, list[str]]:
+    """Search all wishes, at most MIX_PARALLEL at once, within MIX_SUCHFRIST_S.
+
+    Returns one hit or None per wish (same order), the number of searches that
+    Spotify answered, and the errors. After an HTTP 429 no further search
+    starts; nothing waits or retries.
+    """
+    treffer: list[dict | None] = [None] * len(wuensche)
+    fehler: list[str] = []
+    beantwortet = 0
+    gebremst = False
+    plaetze = asyncio.Semaphore(MIX_PARALLEL)
+
+    async def suche(i: int, titel: str, kuenstler: str) -> None:
+        nonlocal beantwortet, gebremst
+        async with plaetze:
+            if gebremst:
+                log.info("mix: '%s' von %s nicht mehr gesucht (429)", titel, kuenstler)
+                return
+            try:
+                items = await acct.search_tracks(client, f"{titel} {kuenstler}")
+                treffer[i] = _passender_treffer(titel, kuenstler, items)
+            except (httpx.HTTPError, SpotifyAuthError, ValueError) as exc:
+                if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429:
+                    gebremst = True
+                    log.warning(
+                        "mix: Spotify bremst (429, Retry-After %s), keine weiteren Suchen",
+                        exc.response.headers.get("retry-after"),
+                    )
+                log.warning("mix: Suche nach '%s' von %s: %s", titel, kuenstler, exc)
+                fehler.append(str(exc))
+                return
+            beantwortet += 1
+            if treffer[i] is None:
+                log.info("mix: '%s' von %s: kein passender Treffer", titel, kuenstler)
+
+    aufgaben = [asyncio.create_task(suche(i, t, k)) for i, (t, k) in enumerate(wuensche)]
+    try:
+        fertig, offen = await asyncio.wait(aufgaben, timeout=MIX_SUCHFRIST_S)
+    finally:
+        for aufgabe in aufgaben:
+            aufgabe.cancel()
+    if offen:
+        log.warning("mix: Suchfrist von %.1f s um, %d Suchen offen", MIX_SUCHFRIST_S, len(offen))
+        await asyncio.wait(offen)
+    for aufgabe in fertig:
+        aufgabe.result()  # a programming error must not vanish
+    return treffer, beantwortet, fehler
+
+
+async def _play_mix(thema: str, roh: object, wer: str, geraet: str = STANDARD_GERAET) -> dict:
+    """Search the model's titles and start all hits with one play call.
+
+    No playlist is created and nothing is saved to the library (#116).
+    """
+    wuensche, kaputt = _mix_wuensche(roh)
+    if not wuensche:
+        return {
+            "ok": False,
+            "ack": (
+                "Für einen Mix fehlen die Titel. Ruf spotify_play noch einmal mit kind='mix' "
+                "auf und gib im Feld 'titel' etwa zwölf Einträge mit 'titel' und 'kuenstler' mit."
+            ),
+        }
+    matched = _match_account_name(wer)
+    candidates = [matched] if matched else KNOWN_ACCOUNTS
+    abgemeldet: list[str] = []
+    async with httpx.AsyncClient() as client:
+        for name in candidates:
+            try:
+                acct = _get_account(name)
+            except FileNotFoundError:
+                continue
+            try:
+                # One token refresh before the parallel searches: PKCE rotates
+                # the refresh token, four refreshes at once would collide.
+                await acct._access(client)
+            except SpotifyAuthError as exc:
+                if not matched:
+                    abgemeldet.append(name)
+                    continue
+                return {"ok": False, "ack": exc.ack, "error": str(exc)}
+            except httpx.HTTPError as exc:
+                return {"ok": False, "ack": "Spotify antwortet gerade nicht.", "error": str(exc)}
+
+            treffer, beantwortet, fehler = await _suche_mix(client, acct, wuensche)
+            gefunden: dict[str, dict] = {}
+            nicht_gefunden: list[str] = []
+            for (titel, kuenstler), t in zip(wuensche, treffer, strict=True):
+                if t is None:
+                    nicht_gefunden.append(f"'{titel}' von {kuenstler}")
+                elif t["uri"] in gefunden:
+                    log.info("mix: '%s' von %s doppelt, nur einmal gespielt", titel, kuenstler)
+                else:
+                    gefunden[t["uri"]] = t
+            nicht_gefunden += kaputt
+            if nicht_gefunden:
+                log.info("mix '%s': nicht dabei: %s", thema, "; ".join(nicht_gefunden))
+            if not gefunden:
+                if not beantwortet:
+                    return {
+                        "ok": False,
+                        "ack": "Spotify antwortet gerade nicht.",
+                        "error": fehler[0] if fehler else "Suchfrist überschritten",
+                    }
+                zu = f" zu '{thema}'" if thema else ""
+                return {
+                    "ok": False,
+                    "ack": f"Ich finde keinen der Titel für den Mix{zu}.",
+                    "hinweis": MIX_NICHTS_GEFUNDEN_HINWEIS,
+                    "nicht_gefunden": nicht_gefunden,
+                }
+            try:
+                ok = await acct.play_uris(client, list(gefunden), device_name=GERAETE[geraet])
+            except SpotifyAuthError as exc:
+                return {"ok": False, "ack": exc.ack, "error": str(exc)}
+            except SpotifyPlayRejected as exc:
+                return {"ok": False, "ack": exc.ack, "error": str(exc)}
+            except httpx.HTTPError as exc:
+                return {"ok": False, "ack": "Spotify antwortet gerade nicht.", "error": str(exc)}
+            if not ok:
+                return _nicht_erreichbar(geraet, name)
+            erste = [
+                f"'{t['name']}' von {', '.join(a['name'] for a in t.get('artists', []))}"
+                for t in list(gefunden.values())[:3]
+            ]
+            zum_thema = f" zum Thema '{thema}'" if thema else ""
+            return {
+                "ok": True,
+                "ack": (
+                    f"Ich spiele einen Mix{zum_thema} {_auf_dem(geraet)}, {len(gefunden)} Titel, "
+                    f"zuerst {', '.join(erste)}."
+                ),
+                "nicht_gefunden": nicht_gefunden,
+            }
+    if abgemeldet:
+        wessen = " und ".join(n.capitalize() for n in abgemeldet)
+        return {
+            "ok": False,
+            "ack": (
+                f"Die Spotify-Anmeldung für {wessen} ist abgelaufen und muss am "
+                f"Rechner neu eingerichtet werden."
+            ),
+        }
+    return {"ok": False, "ack": "Kein Konto eingerichtet."}
+
+
 async def handle_spotify_play(args: dict) -> dict:
     """Realtime-Tool-Handler. Gibt {ok, ack} zurück (ack = vorlesbarer Text)."""
     roh = (args.get("playlist") or args.get("query") or "").strip()
@@ -943,7 +1311,8 @@ async def handle_spotify_play(args: dict) -> dict:
     kind = (args.get("kind") or "playlist").strip().lower()
     geraet = (args.get("geraet") or STANDARD_GERAET).strip().lower()
 
-    if not roh:
+    # A mix lives off `titel`; its theme may be missing.
+    if not roh and kind != "mix":
         return {"ok": False, "ack": "Was soll ich spielen?"}
     if geraet not in GERAETE:
         # Das Schema erlaubt nur evoke|anlage. Alles andere ist ein Fehler
@@ -953,6 +1322,10 @@ async def handle_spotify_play(args: dict) -> dict:
     # "auf dem Evoke Play" ist der Lautsprecher, nicht der Name (telefon-ai#65).
     # Das Gerät kommt ausschließlich aus `geraet`, nie aus dem Suchbegriff.
     wanted = _ohne_geraetenamen(roh)
+    # For a mix, `playlist` is only the theme for the announcement: it is never
+    # searched, so the Daylist refusal below does not apply to it.
+    if kind == "mix":
+        return await _play_mix(wanted, args.get("titel"), wer, geraet)
     if not wanted:
         return {
             "ok": False,
