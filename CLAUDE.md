@@ -5,8 +5,8 @@
 KI-Telefon nach Vorbild des Make-Magazin-Projekts „KI-Telefon" (Ausgabe 2/26),
 erweitert um einen Agenten-Pfad: während eines Realtime-Gesprächs erkennt das
 Modell per Function-Calling, dass eine Aufgabe delegiert werden muss, und
-schreibt sie in eine lokale Queue (`tasks.db`). Wer diese Queue abarbeitet,
-ist bewusst NICHT Teil dieses Repos — siehe Hinweis zum allgemeinen Agenten
+schreibt sie in eine Queue. Wer diese Queue abarbeitet,
+ist bewusst nicht Teil dieses Repos — siehe Hinweis zum allgemeinen Agenten
 weiter unten.
 
 ### Französischkurs (Ziffer 3, seit 2026-08-17)
@@ -38,8 +38,8 @@ Spec und Pläne: `sprachkurs/docs/superpowers/`. Eckpunkte im Code hier:
   `full_instructions`, eigene `tool_schemas` (note_error, get_news_fr,
   get_weather), Modell über `KITELEFON_SPRACHKURS_MODEL`
 - Camille ist von Autocall und Rückruf-Botendienst ausgeschlossen (bewusst)
-- `KITELEFON_SPRACHKURS_ENQUEUE` bleibt aus, bis Plan 3 (heim-agent) die
-  `konsument`-Filter liefert
+- `KITELEFON_SPRACHKURS_ENQUEUE` ist standardmäßig aus (`config.py`). heim-agent
+  filtert die Queue inzwischen nach `konsument`
 
 Entwicklung läuft auf Mac (Tastatur als Hookswitch + Wählscheibe), Ziel ist
 der Pi 5. (Ein CM5-Versuch scheiterte an defekter Hardware — Historie in
@@ -51,14 +51,11 @@ der Pi 5. (Ein CM5-Versuch scheiterte an defekter Hardware — Historie in
 - **Delegations-Erkennung:** Function-Calling im Realtime-Modell (Variante A).
   Ein generisches Tool `delegate_task(agent_type, description, deliver_via)`.
   Keine zweite NLU-Schicht.
-- **Der allgemeine Agent ist bewusst KEIN Teil von ki-telefon.** Im
-  Brainstorming vom 2026-08-09 stellte sich heraus, dass der ursprünglich
-  angedachte „Hermes lokal auf einem Pi" eigentlich ein autonomer,
-  mehrere-Provider-fähiger Agent auf einem noch zu kaufenden Mini-PC
-  werden soll — nutzbar auch aus anderen Projekten heraus, nicht nur vom
-  Telefon. Das ist ein eigenständiges Infrastruktur-Vorhaben mit eigener
-  Spec. `tasks.db` bleibt der stabile Vertrag dazwischen — siehe
-  `docs/superpowers/specs/2026-08-09-delegations-schnittstelle-design.md`.
+- **Der allgemeine Agent ist bewusst kein Teil von ki-telefon.** Er ist das Repo
+  `heim-agent` und läuft auf raspi-agent. Der Vertrag dazwischen ist die Tabelle
+  `tasks` in Postgres (Remote-Queue). Ist sie nicht konfiguriert oder nicht
+  erreichbar, landen Aufgaben lokal in `tasks.db` (SQLite). Ist `role_memory` an,
+  liegt dort auch das Gedächtnis der Figuren.
 - **Audio:** `sounddevice` (PortAudio) auf Mac + Pi identisch.
   PCM16 mono 24 kHz — natives Format der OpenAI Realtime API, kein Resampling.
 - **Zielhardware Pi:** Pi 5 (Model B). Pi Zero 2 W explizit nicht Ziel.
@@ -105,15 +102,15 @@ Audio-Aktion danach im normalen Programmfluss.
 
 ## Konventionen
 
-- Sprache im Code/Doku: Deutsch im Repo (UX-Strings, Doku), Identifier-Namen und
-  API-Begriffe in Englisch. Ausnahme: `README.md` ist Englisch, `README.de.md` ist
-  Deutsch. Eine Änderung an der einen geht im selben PR in die andere. Die übrigen
-  Repo-Dokumente bleiben Deutsch.
+- Neuer Code, Kommentare und neue Doku sind Englisch. Bestehende deutsche Texte
+  bleiben, bis ein Auftrag sie umstellt. Prompts und Texte, die Anrufer hören, bleiben
+  Deutsch. `README.md` ist Englisch, `README.de.md` Deutsch. Eine Änderung an der
+  einen geht im selben PR in die andere.
 - Tests mit pytest. Hardware-abhängige Tests laufen nur mit `pi`-Marker.
 - Keine geheimen Daten ins Repo: `.env`-File für `OPENAI_API_KEY`.
 
 ## Referenz-Repo-Pfad
 
-`~/Development/_archiv/refs/KITELEFON/KI-Telefon/` — vor allem `main.py`,
+`~/Development/_archiv/refs/KITELEFON/KI-Telefon/Code/` — vor allem `main.py`,
 `openai_ws.py`, `handset.py`, `roles.py`, `bell.py` lesen, wenn
 hardware-/protokoll-spezifische Fragen auftauchen.
