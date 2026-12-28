@@ -146,7 +146,8 @@ and does not wake the Mac.
 With Spotify Duo (two accounts), the phone does
 **not** recognize the caller by voice. A cascade decides who is calling:
 
-1. When the handset goes up: "Who is there?" The name is used for the whole conversation.
+1. The caller says their name during the call: the name is used for the whole conversation. The phone does
+   not ask for it.
 2. The caller names themselves in the request: "This is Florian, play my evening
    list". The name is passed on directly.
 3. Unknown: the handler searches for the playlist in **both** accounts. Exactly one

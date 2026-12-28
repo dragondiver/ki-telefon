@@ -7,7 +7,7 @@ Mac). Evoke und Anlage werden per Namensteil gesucht, der Mac auch, wenn sein
 Name gesetzt ist, sonst als einziges Gerät vom Typ Computer.
 
 Kontowahl läuft NICHT über Stimmerkennung, sondern in drei Stufen:
-  1. Telefon fragt beim Abheben "Wer ist da?" -> Name fürs Gespräch.
+  1. The caller says their name during the call -> valid for the call. The phone does not ask.
   2. Selbstnennung im Wunsch ("Hier Paula, spiel ...") -> Name daraus.
   3. Unbekannt: Playlist in beiden Konten suchen. Genau ein Treffer -> spielt.
      Mehrere -> Rückfrage. Keiner -> Rückfrage.
