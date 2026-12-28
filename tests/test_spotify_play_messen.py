@@ -16,7 +16,7 @@ import json
 import httpx
 import pytest
 
-from kitelefon.agents import spotify
+from kitelefon.agents import spotify, spotify_login
 from kitelefon.agents.spotify import (
     SpotifyAccount,
     SpotifyPlayRejected,
@@ -591,3 +591,132 @@ async def test_wrong_device_stays_a_success_if_a_later_read_fails(caplog, later)
 )
 def test_filler_words_alone_do_not_match(wish, candidate, matches):
     assert spotify._passt_zum_wunsch(wish, candidate) is matches
+
+
+# --- the fallback chain keeps the true message ---------------------------
+
+
+def _failing_spotify(monkeypatch, step: str, failure: str) -> tuple[list[str], list[str]]:
+    """No playlist of that name; the `step` fallback ("track"/"artist") fails.
+
+    Returns the search types requested and the play calls made.
+    """
+    searches: list[str] = []
+    plays: list[str] = []
+    song = {"uri": "spotify:track:a", "name": "Mixtape", "artists": [{"name": "Mixtape"}]}
+    band = {"uri": "spotify:artist:a", "name": "Mixtape"}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith("/me/playlists"):
+            return httpx.Response(200, json={"items": []})
+        if path.endswith("/search"):
+            kind = request.url.params["type"]
+            searches.append(kind)
+            if kind == step and failure == "search-timeout":
+                raise httpx.ReadTimeout("slow", request=request)
+            if kind == step and failure == "search-429":
+                return httpx.Response(429)
+            found = [song] if kind == "track" and step == "track" else []
+            artists = [band] if kind == "artist" else []
+            return httpx.Response(
+                200, json={"tracks": {"items": found}, "artists": {"items": artists}}
+            )
+        if path.endswith("/me/player/devices"):
+            return httpx.Response(200, json={"devices": [{"id": "dev1", "name": "Evoke Play"}]})
+        if path.endswith("/me/player/play"):
+            plays.append(path)
+            if failure == "play-timeout":
+                raise httpx.ReadTimeout("slow", request=request)
+            return httpx.Response(204)
+        if path.endswith("/me/player"):
+            if failure == "read-500":
+                return httpx.Response(500)
+            return httpx.Response(200, json={"context": None, "item": None})
+        raise AssertionError(f"unexpected: {request.method} {path}")
+
+    monkeypatch.setattr(
+        spotify.httpx,
+        "AsyncClient",
+        lambda *a, **kw: _ECHTER_CLIENT(transport=httpx.MockTransport(handler)),
+    )
+    return searches, plays
+
+
+@pytest.mark.parametrize("wer", ["", "florian"])
+@pytest.mark.parametrize("step", ["track", "artist"])
+@pytest.mark.parametrize(
+    "failure, says, play_calls",
+    [
+        ("rejected", "nicht angenommen", 1),
+        ("play-timeout", "antwortet gerade nicht", 1),
+        ("read-500", "antwortet gerade nicht", 1),
+        ("search-timeout", "antwortet gerade nicht", 0),
+        ("search-429", "antwortet gerade nicht", 0),
+    ],
+)
+async def test_fallback_failure_is_not_nothing_found(
+    monkeypatch, wer, step, failure, says, play_calls
+):
+    monkeypatch.setattr(spotify, "ACCOUNT_NAMES", {"1": "florian", "2": "paula"})
+    searches, plays = _failing_spotify(monkeypatch, step, failure)
+
+    result = await handle_spotify_play({"playlist": "Mixtape", "wer": wer})
+
+    assert result["ok"] is False
+    assert says in result["ack"] and "finde nichts" not in result["ack"]
+    assert len(plays) == play_calls
+    assert searches == ["track", "artist"][: 1 if step == "track" else 2]
+
+
+@pytest.mark.parametrize("path", list(_PATHS))
+async def test_404_on_the_play_call_means_the_device_is_gone(monkeypatch, path):
+    args, playlists = _PATHS[path]
+    _refusing_spotify(monkeypatch, 404, playlists)
+
+    result = await handle_spotify_play(args)
+
+    assert result["grund"] == "geraet"
+    assert "kennt das Konto" in result["ack"] and "iPhone" in result["ack"]
+
+
+@pytest.mark.parametrize("status", [403, 404, 429])
+async def test_refused_play_call_is_not_recorded_as_played(monkeypatch, status):
+    """The expiry warning (#117) only counts playback that started."""
+    _refusing_spotify(monkeypatch, status, {})
+
+    await handle_spotify_play({"playlist": "Mixtape", "kind": "track"})
+
+    assert spotify_login._played.get() is None
+
+
+@pytest.mark.parametrize(
+    "later", [httpx.Response(200, content=b""), "expired-token"], ids=["empty-body", "token"]
+)
+async def test_confirmed_playback_survives_a_broken_later_read(monkeypatch, caplog, later):
+    caplog.set_level("WARNING", logger="kitelefon.agents.spotify")
+    player = _player_handler([_on_device("spotify:playlist:x", "other")], [])
+    reads = 0
+    expired = False
+
+    async def access(self, client):
+        if expired:
+            raise spotify.SpotifyAuthError(self.account, "invalid_grant")
+        return "tok"
+
+    monkeypatch.setattr(SpotifyAccount, "_access", access)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal reads, expired
+        if request.url.path.endswith("/me/player"):
+            reads += 1
+            if later == "expired-token":
+                expired = True
+            elif reads > 1:
+                return later
+        return player(request)
+
+    acct, client = _konto(handler)
+    async with client:
+        assert await acct.play_context(client, "spotify:playlist:x") is True
+    assert "anderes Gerät" in caplog.text

@@ -568,3 +568,32 @@ def test_classical_title_is_accepted(wish, found):
 )
 def test_other_classical_work_is_rejected(wish, found):
     assert _passender_treffer(wish, "Band", [track("x", found, "Band")]) is None
+
+
+@pytest.mark.parametrize("key", ["", " in G Major, Op. 46"])
+@pytest.mark.parametrize(
+    "wish, work, movement",
+    [
+        ("Cello Suite No. 1 Prelude", "Cello Suite No. 1", "4. Sarabande"),
+        ("Cello Suite No. 1 Prelude", "Cello Suite No. 1", "6. Gigue"),
+        ("Symphony No. 5 Adagietto", "Symphony No. 5", "I. Trauermarsch"),
+        ("Symphony No. 5 II.", "Symphony No. 5", "III. Allegro"),
+        ("Symphony No. 5 2. Satz", "Symphony No. 5", "III. Allegro"),
+        (
+            "Peer Gynt Suite No. 1 Morning Mood",
+            "Peer Gynt Suite No. 1",
+            "IV. In the Hall of the Mountain King",
+        ),
+    ],
+)
+def test_other_movement_of_the_work_is_rejected(wish, work, movement, key):
+    items = [track("x", f"{work}{key}: {movement}", "Band")]
+
+    assert _passender_treffer(wish, "Band", items) is None
+
+
+@pytest.mark.parametrize("key", ["", " in C Minor, Op. 67"])
+def test_wish_for_the_work_takes_any_movement(key):
+    items = [track("x", f"Symphony No. 5{key}: III. Allegro", "Band")]
+
+    assert _passender_treffer("Symphony No. 5", "Band", items) == items[0]

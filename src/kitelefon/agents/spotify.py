@@ -252,9 +252,19 @@ class SpotifyPlayFailed(Exception):
         return "Spotify hat das Abspielen abgelehnt, ich konnte nichts starten."
 
 
-def _abgelehnt(exc: SpotifyPlayFailed) -> dict:
-    # `grund` stops the fallback chain: another search would not help.
+# `grund` stops the fallback chain: another search would not help, and its
+# "nothing found" would replace the true message.
+def _abgelehnt(exc: SpotifyPlayFailed | SpotifyPlayRejected) -> dict:
     return {"ok": False, "ack": exc.ack, "error": str(exc), "grund": "abgelehnt"}
+
+
+def _keine_antwort(exc: httpx.HTTPError) -> dict:
+    return {
+        "ok": False,
+        "ack": "Spotify antwortet gerade nicht.",
+        "error": str(exc),
+        "grund": "fehler",
+    }
 
 
 # Shortcuts für Playlists, die nicht in /me/playlists auftauchen (z.B. von
@@ -382,16 +392,20 @@ def _woerter(text: str, mindestlaenge: int = 3) -> set[str]:
     """The words of `text` that can prove a match, normalised by _normwoerter.
 
     Filler words count only in a name made of nothing else ("The The"). The
-    length is that of the word as written, so that "Joe" does not drop out.
+    length is that of the word as written, so that "Joe" does not drop out. An
+    apostrophe counts both ways: "O'Connor" gives "oconnor" and "connor".
     """
-    kern = set(_normwoerter(text))
-    return {
-        n
-        for w in _WORT.findall(_APOSTROPHE.sub("", text))
-        if len(w) >= mindestlaenge
-        for n in _normwoerter(w)
-        if n in kern
-    }
+    woerter: set[str] = set()
+    for fassung in (_APOSTROPHE.sub("", text), _APOSTROPHE.sub(" ", text)):
+        kern = set(_normwoerter(fassung))
+        woerter |= {
+            n
+            for w in _WORT.findall(fassung)
+            if len(w) >= mindestlaenge
+            for n in _normwoerter(w)
+            if n in kern
+        }
+    return woerter
 
 
 def _passt_zum_wunsch(query: str, *kandidaten: str) -> bool:
@@ -409,7 +423,8 @@ def _passt_zum_wunsch(query: str, *kandidaten: str) -> bool:
         gefunden |= _woerter(k)
     if gesucht & gefunden:
         return True
-    return any(_kuerzel_im_wunsch(query, k) for k in kandidaten)
+    # Also without additions: "Die Da!?! - Remastered" has no word that counts.
+    return any(_kuerzel_im_wunsch(query, f) for k in kandidaten for f in (k, _ohne_zusatz(k)))
 
 
 def _kuerzel_im_wunsch(query: str, kandidat: str) -> bool:
@@ -493,11 +508,7 @@ _WERKNUMMER = re.compile(
 )
 _NUMMER = re.compile(r"\b(?:no|nr)\b\.?\s*\d", re.IGNORECASE)
 # ": II. Andante" or " - 2. Adagio" up to the end.
-_SATZ = re.compile(r"\s*(?::|\s[-\u2013])\s*(?P<zahl>[IVX]+|\d{1,2})\.(?P<name>(?:\s.*)?)$")
-_TEMPOWOERTER = frozenset(
-    "allegro allegretto andante adagio largo lento presto vivace moderato "
-    "menuetto scherzo rondo finale".split()
-)
+_SATZ = re.compile(r"\s*(?P<trenner>:|\s[-\u2013])\s*(?:[IVX]+|\d{1,2})\.(?:\s.*)?$")
 _KOMPONIST = re.compile(r"^(?:[^\W\d_]+(?:\.\s*|[\s-]+)){0,4}[^\W\d_]+:\s+")
 
 
@@ -536,14 +547,13 @@ def _werkfassungen(wunsch: str, gefunden: str) -> list[str]:
 
     Key, catalogue number and movement are dropped, each only if the wish says
     nothing about it. The second entry, if any, also lacks the composer in
-    front; that is only removed from a title that had such an addition.
+    front; that is only removed from a title that had such an addition. Only
+    for a title that holds every wanted word, see _titel_punkte.
     """
     kurz = gefunden
     satz = _SATZ.search(kurz)
     if satz and not _SATZ.search(wunsch):
-        satzwoerter = {w for w in _normwoerter(satz["name"]) if len(w) >= 3}
-        if satzwoerter.isdisjoint(_normwoerter(wunsch)):
-            kurz = kurz[: satz.start()]
+        kurz = kurz[: satz.start()]
     if not _TONART.search(wunsch):
         kurz = _TONART.sub("", kurz)
     if not _WERKNUMMER.search(wunsch):
@@ -558,19 +568,12 @@ def _werkfassungen(wunsch: str, gefunden: str) -> list[str]:
     return [kurz] if ohne_komponist == kurz else [kurz, ohne_komponist]
 
 
-def _anderes_werk(wunsch: str, gefunden: str) -> bool:
-    """True if both name a key or a movement and they differ."""
+def _andere_tonart(wunsch: str, gefunden: str) -> bool:
+    """True if both name a key and the keys differ."""
     tonart, tonart_da = _TONART.search(wunsch), _TONART.search(gefunden)
-    if tonart and tonart_da and _normwoerter(tonart.group()) != _normwoerter(tonart_da.group()):
-        return True
-    satz_da = _SATZ.search(gefunden)
-    if not satz_da:
+    if not (tonart and tonart_da):
         return False
-    satz = _SATZ.search(wunsch)
-    if satz and satz["zahl"] != satz_da["zahl"]:
-        return True
-    tempo = _TEMPOWOERTER.intersection(_normwoerter(wunsch))
-    return not tempo <= set(_normwoerter(satz_da["name"]))
+    return _normwoerter(tonart.group()) != _normwoerter(tonart_da.group())
 
 
 def _widerspricht(wunsch: str, gefunden: str) -> bool:
@@ -593,14 +596,20 @@ def _titel_punkte(wunsch: str, gefunden: str) -> float | None:
 
     More than half of the wanted words must occur, and they must make up at
     least half of the found title ("Go" is not "Go Your Own Way"). The found
-    title is tried without additions, with its brackets and in full, and the
-    same for its classical short forms. Contradicting numbers, keys, movements
-    or additions rule it out first; numbers are read without the classical
-    additions, so that "Op. 5" is not taken for "No. 5".
+    title is tried without additions, with its brackets and in full. Its
+    classical short forms count only if the full title holds every wanted word,
+    so that a wish for one movement or piece does not get another one. A title
+    with a movement after a colon is ruled out otherwise. Contradicting numbers,
+    keys or additions rule it out too; numbers are read from the short form, so
+    that "Op. 5" is not taken for "No. 5".
     """
     gesucht = _normwoerter(_ohne_zusatz(wunsch))
-    werk = _werkfassungen(wunsch, gefunden)
-    if not gesucht or _anderes_werk(wunsch, gefunden) or _widerspricht(wunsch, werk[0]):
+    vollstaendig = set(_normwoerter(_ohne_ausgaben(wunsch))) <= set(_normwoerter(gefunden))
+    satz = _SATZ.search(gefunden)
+    if satz and satz["trenner"] == ":" and not vollstaendig:
+        return None
+    werk = _werkfassungen(wunsch, gefunden) if vollstaendig else [gefunden]
+    if not gesucht or _andere_tonart(wunsch, gefunden) or _widerspricht(wunsch, werk[0]):
         return None
     beste: float | None = None
     fassungen: list[str] = []
@@ -851,8 +860,8 @@ class SpotifyAccount:
         """Beliebigen Spotify-Kontext starten (playlist/artist/album).
 
         Gibt True zurück, wenn /me/player danach diesen Kontext zeigt. False
-        nur, wenn das Gerät fehlt. Wirft SpotifyPlayFailed, wenn der PUT
-        abgelehnt wird, und SpotifyPlayRejected, wenn Spotify 204 sagt, aber
+        nur, wenn das Gerät fehlt (auch bei 404 auf den PUT). Wirft
+        SpotifyPlayFailed, wenn der PUT sonst abgelehnt wird, und SpotifyPlayRejected, wenn Spotify 204 sagt, aber
         nichts passiert ist.
         """
         device_id = await self.find_device(client, device_name)
@@ -867,6 +876,8 @@ class SpotifyAccount:
         )
         if r.status_code not in (200, 202, 204):
             log.error("play failed: %s %s", r.status_code, r.text)
+            if r.status_code == 404:
+                return False  # the device is gone, same answer as not found
             raise SpotifyPlayFailed(r.status_code)
         await self._verify_playback(
             client, context_uri=context_uri, device_name=device_name, device_id=device_id
@@ -904,11 +915,11 @@ class SpotifyAccount:
                     gesehen = None  # kein aktiver Player
                     continue
                 r.raise_for_status()
-            except httpx.HTTPError:
+                data = r.json()
+            except (httpx.HTTPError, ValueError, SpotifyAuthError):
                 if anderes_geraet is None:
                     raise
                 break  # the content was already confirmed, do not turn that into a failure
-            data = r.json()
             ctx = (data.get("context") or {}).get("uri")
             item = (data.get("item") or {}).get("uri")
             if (context_uri is not None and ctx == context_uri) or (
@@ -1009,6 +1020,8 @@ class SpotifyAccount:
         )
         if r.status_code not in (200, 202, 204):
             log.error("play failed: %s %s", r.status_code, r.text)
+            if r.status_code == 404:
+                return False  # the device is gone, same answer as not found
             raise SpotifyPlayFailed(r.status_code)
         await self._verify_playback(client, uris=uris, device_name=device_name, device_id=device_id)
         log.info("[%s] playing %s on %s", self.account, uris, device_name)
@@ -1219,7 +1232,7 @@ async def _play_artist(query: str, wer: str, geraet: str = STANDARD_GERAET) -> d
                     continue
                 return {"ok": False, "ack": exc.ack, "error": str(exc)}
             except httpx.HTTPError as exc:
-                return {"ok": False, "ack": "Spotify antwortet gerade nicht.", "error": str(exc)}
+                return _keine_antwort(exc)
             if treffer is None:
                 return _nichts_gefunden(f"Ich finde keinen Künstler '{query}'.")
             if not _passt_zum_wunsch(query, treffer["name"]):
@@ -1236,11 +1249,11 @@ async def _play_artist(query: str, wer: str, geraet: str = STANDARD_GERAET) -> d
             except SpotifyAuthError as exc:
                 return {"ok": False, "ack": exc.ack, "error": str(exc)}
             except SpotifyPlayRejected as exc:
-                return {"ok": False, "ack": exc.ack, "error": str(exc)}
+                return _abgelehnt(exc)
             except SpotifyPlayFailed as exc:
                 return _abgelehnt(exc)
             except httpx.HTTPError as exc:
-                return {"ok": False, "ack": "Spotify antwortet gerade nicht.", "error": str(exc)}
+                return _keine_antwort(exc)
             if ok:
                 wer_ack = f" für {name.capitalize()}" if matched else ""
                 return {
@@ -1284,7 +1297,7 @@ async def _play_track(query: str, wer: str, geraet: str = STANDARD_GERAET) -> di
                     continue
                 return {"ok": False, "ack": exc.ack, "error": str(exc)}
             except httpx.HTTPError as exc:
-                return {"ok": False, "ack": "Spotify antwortet gerade nicht.", "error": str(exc)}
+                return _keine_antwort(exc)
             if treffer is None:
                 return _nichts_gefunden(f"Ich finde kein Stück '{query}'.")
             # Spotify liefert zu fast allem einen ersten Song. Ohne diese
@@ -1302,11 +1315,11 @@ async def _play_track(query: str, wer: str, geraet: str = STANDARD_GERAET) -> di
             except SpotifyAuthError as exc:
                 return {"ok": False, "ack": exc.ack, "error": str(exc)}
             except SpotifyPlayRejected as exc:
-                return {"ok": False, "ack": exc.ack, "error": str(exc)}
+                return _abgelehnt(exc)
             except SpotifyPlayFailed as exc:
                 return _abgelehnt(exc)
             except httpx.HTTPError as exc:
-                return {"ok": False, "ack": "Spotify antwortet gerade nicht.", "error": str(exc)}
+                return _keine_antwort(exc)
             if ok:
                 return {"ok": True, "ack": f"Ich spiele {treffer['label']} {_auf_dem(geraet)}."}
             return _nicht_erreichbar(geraet, name)
