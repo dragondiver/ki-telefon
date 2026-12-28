@@ -552,6 +552,47 @@ def test_einheiten_stimmen_ueberall_ueberein():
         assert einheit in recipes.SYSTEM_PROMPT
 
 
+# --- Sprigs and stalks (#140) -------------------------------------------------
+
+
+@pytest.mark.parametrize("unit", ["zweig", "stiel"])
+def test_sprig_units_accepted_by_recipe_schema_and_shopping_tool(unit):
+    from kitelefon.tools import ADD_SHOPPING_ITEM_TOOL_SCHEMA
+
+    assert recipes.Ingredient(name="Thymian", amount=4, unit=unit).unit == unit
+    assert unit in ADD_SHOPPING_ITEM_TOOL_SCHEMA["parameters"]["properties"]["unit"]["enum"]
+
+
+SPRIG_CASES = [
+    (1, "zweig", "Rosmarin", "1 Zweig Rosmarin"),
+    (4, "zweig", "Thymian", "4 Zweige Thymian"),
+    (1.5, "zweig", "Thymian", "1.5 Zweige Thymian"),
+    (1, "stiel", "Petersilie", "1 Stiel Petersilie"),
+    (4, "stiel", "Petersilie", "4 Stiele Petersilie"),
+    (2, "bund", "Minze", "2 Bund Minze"),
+    (2, "dose", "Tomaten", "2 Dose Tomaten"),
+]
+
+
+@pytest.mark.parametrize("amount, unit, name, spoken", SPRIG_CASES)
+def test_sprig_units_read_aloud_in_new_recipes(amount, unit, name, spoken):
+    recipe = _rezept(ingredients=[recipes.Ingredient(name=name, amount=amount, unit=unit)])
+    assert recipes._details(recipe)["zutaten"] == [spoken]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("amount, unit, name, spoken", SPRIG_CASES)
+async def test_sprig_units_read_aloud_from_cookbook(amount, unit, name, spoken):
+    e = await _lesen_fuer(4, _zutat(str(amount), unit, name))
+    assert e["zutaten"] == [spoken]
+
+
+@pytest.mark.asyncio
+async def test_sprig_plural_follows_scaled_amount():
+    e = await _lesen_fuer(2, _zutat("2", "zweig", "Rosmarin"), _zutat("4", "stiel", "Dill"))
+    assert e["zutaten"] == ["1 Zweig Rosmarin", "2 Stiele Dill"]
+
+
 # --- Kochbuch durchsuchen (#39) -----------------------------------------------
 # Antwortform nach docs/agent-api.md in mise-en-place.
 
