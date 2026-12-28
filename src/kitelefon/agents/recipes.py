@@ -11,7 +11,8 @@ Flow:
   4. modify_recipe(change): ändert den Entwurf — oder, wenn schon
      gespeichert wurde, das gespeicherte Rezept per PUT. Ohne das legte
      jede Verfeinerung nach dem Speichern ein zweites, fast identisches
-     Rezept an.
+     Rezept an. Grundlage ist dann der frisch gelesene Stand aus
+     mise-en-place, damit Änderungen aus der App erhalten bleiben.
   5. discard_recipe(): Entwurf verwerfen.
 
 Entwurf und gespeichertes Rezept gehören einem Aufrufer: dem Telefon
@@ -187,8 +188,9 @@ DIENST = "dienst"
 @dataclass
 class _Stand:
     draft: Recipe | None = None
-    # (id in mise-en-place, zuletzt gespeicherte Fassung) — Grundlage fürs
-    # Ändern nach dem Speichern.
+    # (id in mise-en-place, zuletzt gespeicherte Fassung). Changes start from
+    # a fresh GET; the version only tells whether the draft it came from was
+    # saved while a change was being generated.
     saved: tuple[str, Recipe] | None = None
 
 
@@ -379,6 +381,8 @@ def _apply_change(neu: Recipe, basis: Recipe) -> tuple[Recipe, dict]:
     }
     merged = neu.model_copy(update=kept) if kept else neu
     body = _payload(merged)
+    # Set when the recipe is created. A change must not overwrite what the app holds.
+    del body["source"], body["language"]
     for field, key in _KEPT_IF_OMITTED.items():
         if field not in named:
             body.pop(key, None)
@@ -443,6 +447,90 @@ _VERSCHWUNDEN = {
 }
 
 
+_GELOESCHT = {
+    "ok": False,
+    "ack": "Das Rezept gibt es in Mise-en-Place nicht mehr, deshalb habe ich nichts geändert.",
+}
+_NUR_IN_DER_APP = {"ok": False, "ack": "Dieses Rezept kann ich nur in der App ändern."}
+_NICHT_GELESEN = (
+    "Ich kann das Rezept gerade nicht aus Mise-en-Place lesen, deshalb habe ich nichts geändert."
+)
+
+
+class _NurInDerApp(Exception):
+    """The stored recipe cannot be written back from here without losing something."""
+
+
+def _rezept_aus_api(daten: dict) -> Recipe:
+    """The answer of GET /api/agent/recipes/[id] as a Recipe, without loss.
+
+    KeyError, TypeError or ValueError mean an unusable answer. _NurInDerApp
+    means a valid recipe that `Recipe` or the PUT cannot carry completely.
+    """
+    # A PUT with changed ingredients or steps and without `components` makes
+    # mise-en-place drop the tabs (mise-en-place#379), and Recipe has none.
+    if daten["components"] not in (None, []):
+        raise _NurInDerApp("components")
+    felder = {
+        "title": daten["title"],
+        "description": daten["description"],
+        "servings": daten["servings"],
+        "prep_time_minutes": daten["prepTime"],
+        "cook_time_minutes": daten["cookTime"],
+        "instructions": daten["instructions"],
+        "tags": [t["tag"]["name"] for t in daten["tags"]],
+        "ingredients": [
+            {
+                "name": z["ingredient"]["name"],
+                "category": z["ingredient"]["category"],
+                "amount": float(z["amount"]),  # Decimal arrives as a string
+                "unit": z["unit"],
+            }
+            for z in daten["ingredients"]
+        ],
+    }
+    try:
+        rezept = Recipe.model_validate(felder)
+    except ValidationError as exc:
+        raise _NurInDerApp(str(exc)) from exc
+    # Recipe cuts what is too long instead of rejecting it; that would be a loss.
+    ohne_leere = {k: _ohne_leere(felder[k]) for k in ("instructions", "tags")}
+    if (
+        rezept.title != felder["title"]
+        or rezept.description != felder["description"]
+        or rezept.instructions != ohne_leere["instructions"]
+        or rezept.tags != ohne_leere["tags"]
+        or [z.name for z in rezept.ingredients] != [z["name"] for z in felder["ingredients"]]
+    ):
+        raise _NurInDerApp("shortened")
+    return rezept
+
+
+async def _gespeicherten_stand_lesen(stand: _Stand, transport) -> tuple[Recipe | None, dict | None]:
+    """The saved recipe as mise-en-place has it now, or (None, result for the caller)."""
+    vorher = stand.saved
+    assert vorher is not None
+    daten, fehler = await _kochbuch_get(
+        f"/api/agent/recipes/{quote(vorher[0], safe='')}", None, transport
+    )
+    if fehler:
+        if fehler["ack"] == _NICHT_IM_KOCHBUCH:
+            if stand.saved is vorher:
+                stand.saved = None
+            return None, dict(_GELOESCHT)
+        if "error" not in fehler:  # not configured
+            return None, fehler
+        return None, {**fehler, "ack": _NICHT_GELESEN}
+    try:
+        return _rezept_aus_api(daten), None
+    except _NurInDerApp as exc:
+        log.info("recipe %s only editable in the app: %s", vorher[0], exc)
+        return None, dict(_NUR_IN_DER_APP)
+    except (KeyError, TypeError, ValueError) as exc:
+        log.error("recipe %s: unusable answer: %r", vorher[0], exc)
+        return None, {"ok": False, "ack": _NICHT_GELESEN, "error": "unerwartete Antwort"}
+
+
 async def handle_modify_recipe(args: dict, transport=None, aufrufer: str = TELEFON) -> dict:
     """Ändert den Entwurf — oder das zuletzt gespeicherte Rezept per PUT."""
     stand = _stand(aufrufer)
@@ -453,9 +541,16 @@ async def handle_modify_recipe(args: dict, transport=None, aufrufer: str = TELEF
     if stand.draft is None and stand.saved is None:
         return {"ok": False, "ack": "Da ist kein Rezept, das ich ändern könnte."}
 
-    # Stand merken: während der Generierung (Sekunden) kann verworfen oder
+    # Stand merken: während Lesen und Generierung (Sekunden) kann verworfen oder
     # bestätigt werden. Nach dem await prüfen wir gegen diesen Stand.
-    basis = stand.draft if stand.draft is not None else stand.saved[1]  # type: ignore[index]
+    vorher = None
+    if stand.draft is not None:
+        basis = stand.draft
+    else:
+        vorher = stand.saved
+        basis, fehler = await _gespeicherten_stand_lesen(stand, transport)
+        if fehler:
+            return fehler
     try:
         neu = await _generate_recipe(_aenderungs_prompt(basis, change))
     except (anthropic.APIError, KeinRezept, ValidationError) as exc:
@@ -468,17 +563,20 @@ async def handle_modify_recipe(args: dict, transport=None, aufrufer: str = TELEF
     neu, put_body = _apply_change(neu, basis)
 
     # Noch nicht gespeichert: nur den Entwurf ersetzen, nichts hochladen.
-    if stand.draft is basis:
+    if vorher is None and stand.draft is basis:
         stand.draft = neu
         log.info("recipe draft geändert: %s", neu.title)
         return {"ok": True, "gespeichert": False, "ack": _format_summary(neu), **_details(neu)}
 
-    # Der Entwurf ist weg oder ein anderer. Wurde genau er inzwischen
-    # gespeichert, ändern wir das gespeicherte Rezept (PUT). Sonst nichts
-    # wiederbeleben und nichts anlegen.
-    if stand.saved is None or stand.saved[1] is not basis:
+    if vorher is None:
+        # Der Entwurf ist weg oder ein anderer. Wurde genau er inzwischen
+        # gespeichert, ändern wir das gespeicherte Rezept (PUT). Sonst nichts
+        # wiederbeleben und nichts anlegen.
+        if stand.saved is None or stand.saved[1] is not basis:
+            return dict(_VERSCHWUNDEN)
+        vorher = stand.saved
+    elif stand.saved is not vorher:
         return dict(_VERSCHWUNDEN)
-    vorher = stand.saved
 
     recipe_id = vorher[0]
     ziel = _mise_en_place()
@@ -507,22 +605,11 @@ async def handle_modify_recipe(args: dict, transport=None, aufrufer: str = TELEF
             **_details(neu),
         }
 
-    # Das gespeicherte Rezept ist weg (gelöscht?) — ehrlich sein, nicht
-    # heimlich ein zweites anlegen. Genau das wollten wir ja loswerden.
+    # Deleted between reading and writing. Never create it again.
     if r.status_code == 404:
-        if stand.saved is not vorher:  # währenddessen verworfen: nichts beleben
-            return dict(_VERSCHWUNDEN)
-        stand.saved = None
-        stand.draft = neu
-        return {
-            "ok": False,
-            "gespeichert": False,
-            "ack": (
-                "Das Rezept finde ich in Mise-en-Place nicht mehr. "
-                "Ich habe die geänderte Fassung als Entwurf — soll ich sie "
-                "neu speichern?"
-            ),
-        }
+        if stand.saved is vorher:
+            stand.saved = None
+        return dict(_GELOESCHT)
 
     log.error("update recipe failed: %s %s", r.status_code, r.text)
     return {"ok": False, "ack": "Das Ändern hat nicht geklappt.", "error": f"HTTP {r.status_code}"}
@@ -543,6 +630,7 @@ async def handle_discard_recipe(args: dict, aufrufer: str = TELEFON) -> dict:
 MAX_TREFFER = 3
 FILTER = ("quick", "proteinRich", "fiberRich")
 _MIN_FEHLER = "Mise-en-Place antwortet gerade nicht."
+_NICHT_IM_KOCHBUCH = "Dieses Rezept gibt es im Kochbuch nicht."
 
 
 async def _kochbuch_get(
@@ -568,7 +656,7 @@ async def _kochbuch_get(
         return None, {"ok": False, "ack": _MIN_FEHLER, "error": str(exc)}
 
     if r.status_code == 404:
-        return None, {"ok": False, "ack": "Dieses Rezept gibt es im Kochbuch nicht."}
+        return None, {"ok": False, "ack": _NICHT_IM_KOCHBUCH}
     if r.status_code in (401, 403):
         log.error("kochbuch %s: %s, Secret falsch?", pfad, r.status_code)
         return None, {
@@ -655,17 +743,35 @@ async def handle_similar_recipes(args: dict, transport=None) -> dict:
 
 
 def _menge_text(amount, unit, name: str) -> str:
-    """'300 Gramm Hähnchen', 'Prise Salz' — wie _menge, aber aus der API-Form."""
+    """'300 Gramm Hähnchen', 'Prise Salz' — wie _menge, aber aus der API-Form.
+
+    An amount of 0 leaves just the name: 'Salz', not '0 Prise Salz'.
+    """
     try:
         zahl = float(amount)
         zahl = int(zahl) if zahl == int(zahl) else zahl
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         zahl = None
-    if unit == "stueck":
-        einheit = ""
-    else:
-        einheit = _EINHEIT_LANG.get(unit, unit or "")
+    if zahl == 0:
+        return name
+    # Component ingredients carry free-text units ("EL", "g").
+    key = str(unit or "").strip().lower()
+    einheit = "" if key == "stueck" else _EINHEIT_LANG.get(key, unit or "")
     return " ".join(str(t) for t in (zahl, einheit, name) if t not in (None, ""))
+
+
+def _zutaten_flach(roh):
+    """Prisma form {amount, unit, ingredient: {name}}; amount is a Decimal string."""
+    for z in roh or []:
+        if isinstance(z, dict) and isinstance(z.get("ingredient"), dict):
+            yield z["ingredient"].get("name"), z.get("amount"), z.get("unit")
+
+
+def _zutaten_komponente(roh):
+    """Component form {name, amount?, unit?}, as buildCookView reads it."""
+    for z in roh if isinstance(roh, list) else []:
+        if isinstance(z, dict):
+            yield z.get("name"), z.get("amount"), z.get("unit")
 
 
 def _schritte_sauber(roh) -> list[str]:
@@ -691,7 +797,9 @@ def _reiter_und_schritte(daten: dict) -> tuple[list[dict], list[str]]:
         schritte = _schritte_sauber(k.get("instructions"))
         name = k.get("name")
         if schritte and isinstance(name, str) and name.strip():
-            mit_schritten.append({"name": name.strip(), "schritte": schritte})
+            mit_schritten.append(
+                {"name": name.strip(), "schritte": schritte, "zutaten": k.get("ingredients")}
+            )
     if len(mit_schritten) > 1:
         return mit_schritten, []
     flach = _schritte_sauber(daten.get("instructions"))
@@ -797,20 +905,19 @@ async def handle_read_recipe(args: dict, transport=None) -> dict:
     servings = _requested_servings(requested)
     base = _base_servings(daten.get("servings"))
     scale = servings is not None and base is not None
-    zutaten = []
-    for z in daten.get("ingredients") or []:
-        # Prisma-Form: {amount, unit, ingredient: {name, ...}}; amount ist ein
-        # Decimal und kommt als String ("300", "0.5").
-        if not isinstance(z, dict):
-            continue
-        zutat = z.get("ingredient")
-        name = zutat.get("name") if isinstance(zutat, dict) else None
-        if not name:
-            continue
-        amount, unit = z.get("amount"), z.get("unit")
-        if scale:
-            amount = _scaled_amount(amount, unit, base, servings)
-        zutaten.append(_menge_text(amount, unit, name))
+
+    def zutaten_texte(eintraege) -> list[str]:
+        """(name, amount, unit) tuples as spoken lines, scaled if requested."""
+        texte = []
+        for name, amount, unit in eintraege:
+            if not name:
+                continue
+            if scale:
+                amount = _scaled_amount(amount, unit, base, servings)
+            texte.append(_menge_text(amount, unit, name))
+        return texte
+
+    zutaten = zutaten_texte(_zutaten_flach(daten.get("ingredients")))
     minuten = [daten.get("prepTime"), daten.get("cookTime")]
     reiter, schritte = _reiter_und_schritte(daten)
     antwort = {
@@ -823,7 +930,9 @@ async def handle_read_recipe(args: dict, transport=None) -> dict:
         "zutaten": zutaten,
     }
     if reiter:
-        antwort["reiter"] = reiter
+        antwort["reiter"] = [
+            {**r, "zutaten": zutaten_texte(_zutaten_komponente(r["zutaten"]))} for r in reiter
+        ]
     else:
         antwort["schritte"] = schritte
     naehrwerte = _naehrwerte(daten)

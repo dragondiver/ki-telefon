@@ -232,6 +232,9 @@ wird sie nicht versucht.
   Vorlesen. Bei Verfeinerungen („weniger Sahne") wird neu generiert.
   Bei Zustimmung postet `confirm_recipe` an
   `POST /api/agent/recipes` — Mise-en-Place ergänzt Nährwerte fire-and-forget.
+  Ein späteres `modify_recipe` liest das Rezept zuerst zurück
+  (`GET /api/agent/recipes/{id}`), damit Änderungen aus der App erhalten
+  bleiben. Ein Rezept mit Komponenten (Reitern) lässt sich nur in der App ändern.
 - **Kochbuch durchsuchen:** `search_recipes` (`GET /api/agent/recipes`, Suchtext
   und Filter `quick`, `proteinRich`, `fiberRich`), `similar_recipes`
   (`/{id}/similar`) und `read_recipe` (`/{id}`, bei Fragen nach Zutaten, Mengen oder Schritten und

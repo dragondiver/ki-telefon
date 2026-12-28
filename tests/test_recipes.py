@@ -30,6 +30,44 @@ def baue_rezept(titel="Gemüse-Couscous", portionen=4, zutaten=("Couscous", "Zuc
     )
 
 
+def api_antwort(rezept, **felder):
+    """What GET /api/agent/recipes/[id] returns: the Prisma row with relations.
+
+    Shape from mise-en-place (RECIPE_INCLUDE in src/lib/recipes.ts).
+    """
+    return {
+        "id": "abc-123",
+        "title": rezept.title,
+        "description": rezept.description,
+        "servings": rezept.servings,
+        "prepTime": rezept.prep_time_minutes,
+        "cookTime": rezept.cook_time_minutes,
+        "instructions": list(rezept.instructions),
+        "components": None,
+        "imageUrl": None,
+        "source": "ai_generated",
+        "language": "de",
+        "rating": None,
+        "tags": [
+            {"recipeId": "abc-123", "tagId": f"t{n}", "tag": {"id": f"t{n}", "name": name}}
+            for n, name in enumerate(rezept.tags)
+        ],
+        "ingredients": [
+            {
+                "id": f"ri{n}",
+                "amount": f"{z.amount:g}",
+                "unit": z.unit,
+                "position": n,
+                "recipeId": "abc-123",
+                "ingredientId": f"i{n}",
+                "ingredient": {"id": f"i{n}", "name": z.name, "category": z.category},
+            }
+            for n, z in enumerate(rezept.ingredients)
+        ],
+        **felder,
+    }
+
+
 @pytest.fixture(autouse=True)
 def sauberer_zustand(monkeypatch):
     """Modul-globale Zustände zwischen Tests zurücksetzen."""
@@ -120,6 +158,8 @@ async def test_gespeichertes_rezept_wird_per_put_geaendert(monkeypatch):
     gesehen = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json=api_antwort(alt))
         gesehen["method"] = request.method
         gesehen["url"] = str(request.url)
         gesehen["body"] = json.loads(request.content)
@@ -141,34 +181,13 @@ async def test_gespeichertes_rezept_wird_per_put_geaendert(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_verschwundenes_rezept_wird_nicht_heimlich_neu_angelegt(monkeypatch):
-    recipes._stand("telefon").saved = ("weg-999", baue_rezept())
-    neu = baue_rezept(titel="Couscous mit Hähnchen")
-    falscher_generator(monkeypatch, neu)
-
-    aufrufe = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        aufrufe.append(request.method)
-        return httpx.Response(404, json={"error": "Not found"})
-
-    ergebnis = await handle_modify_recipe(
-        {"change": "mit Hähnchen"}, transport=httpx.MockTransport(handler)
-    )
-
-    assert ergebnis["ok"] is False
-    assert aufrufe == ["PUT"]  # kein stiller POST hinterher
-    assert recipes._stand("telefon").saved is None
-    assert recipes._stand("telefon").draft is neu  # Arbeit ist nicht verloren
-    assert "neu speichern" in ergebnis["ack"]
-
-
-@pytest.mark.asyncio
 async def test_netzfehler_meldet_sich_ehrlich(monkeypatch):
     recipes._stand("telefon").saved = ("abc-123", baue_rezept())
     falscher_generator(monkeypatch, baue_rezept(titel="Neu"))
 
     def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json=api_antwort(baue_rezept()))
         raise httpx.ConnectError("keine Verbindung")
 
     ergebnis = await handle_modify_recipe(
@@ -314,12 +333,11 @@ async def test_discard_waehrend_modify_eines_gespeicherten_legt_nichts_an(monkey
     recipes._stand("telefon").saved = ("abc-123", baue_rezept())
     _bremse(monkeypatch, baue_rezept(titel="Neu"), lambda: handle_discard_recipe({}))
 
-    def keine_anfragen(request: httpx.Request) -> httpx.Response:
-        raise AssertionError(f"unerwartete HTTP-Anfrage: {request.method}")
+    def nur_lesen(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET", f"unerwartete HTTP-Anfrage: {request.method}"
+        return httpx.Response(200, json=api_antwort(baue_rezept()))
 
-    ergebnis = await handle_modify_recipe(
-        {"change": "x"}, transport=httpx.MockTransport(keine_anfragen)
-    )
+    ergebnis = await handle_modify_recipe({"change": "x"}, transport=httpx.MockTransport(nur_lesen))
 
     assert ergebnis["ok"] is False
     assert recipes._stand("telefon").saved is None
@@ -823,8 +841,8 @@ async def test_zwei_komponenten_mit_schritten_geben_reiter_ohne_schritte():
         )
     )
     assert e["reiter"] == [
-        {"name": "Hähnchen", "schritte": ["a", "b"]},
-        {"name": "Dressing", "schritte": ["c"]},
+        {"name": "Hähnchen", "schritte": ["a", "b"], "zutaten": []},
+        {"name": "Dressing", "schritte": ["c"], "zutaten": []},
     ]
     assert "schritte" not in e
     assert e["titel"] == "T" and e["portionen"] == 2 and e["minuten"] == 2 and e["zutaten"] == []
@@ -874,7 +892,7 @@ async def test_schritte_werden_getrimmt_und_leere_entfallen():
             ],
         )
     )
-    assert e["reiter"] == [{"name": "A", "schritte": ["p"]}, {"name": "B", "schritte": ["q"]}]
+    assert [(r["name"], r["schritte"]) for r in e["reiter"]] == [("A", ["p"]), ("B", ["q"])]
 
 
 @pytest.mark.asyncio
@@ -958,9 +976,9 @@ async def _lesen_fuer(portionen, *zutaten, servings=4, **felder):
 @pytest.mark.parametrize(
     "portionen, erwartet",
     [
-        (8, ["600 Gramm Reis", "6 Eier", "1 Prise Salz", "0 Gramm Pfeffer"]),
-        (2, ["150 Gramm Reis", "1.5 Eier", "1 Prise Salz", "0 Gramm Pfeffer"]),
-        (1, ["75 Gramm Reis", "0.75 Eier", "1 Prise Salz", "0 Gramm Pfeffer"]),
+        (8, ["600 Gramm Reis", "6 Eier", "1 Prise Salz", "Pfeffer"]),
+        (2, ["150 Gramm Reis", "1.5 Eier", "1 Prise Salz", "Pfeffer"]),
+        (1, ["75 Gramm Reis", "0.75 Eier", "1 Prise Salz", "Pfeffer"]),
     ],
 )
 async def test_read_recipe_scales_up_and_down(portionen, erwartet):
@@ -1101,10 +1119,17 @@ def _antwort_des_modells(**felder) -> Recipe:
 async def _aendern_per_put(monkeypatch, basis, antwort):
     recipes._stand("telefon").saved = ("abc", basis)
     falscher_generator(monkeypatch, antwort)
-    transport, gesehen = _antwort(200, {"id": "abc"})
-    ergebnis = await handle_modify_recipe({"change": "x"}, transport=transport)
+    gesehen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        gesehen.append(request)
+        if request.method == "GET":
+            return httpx.Response(200, json=api_antwort(basis))
+        return httpx.Response(200, json={"id": "abc"})
+
+    ergebnis = await handle_modify_recipe({"change": "x"}, transport=httpx.MockTransport(handler))
     assert ergebnis["ok"] is True
-    return ergebnis, json.loads(gesehen[0].content), recipes._stand("telefon").saved[1]
+    return ergebnis, json.loads(gesehen[1].content), recipes._stand("telefon").saved[1]
 
 
 _LEERBAR = [
@@ -1127,7 +1152,7 @@ async def test_put_sends_null_for_a_removed_field(monkeypatch, feld, schluessel,
 @pytest.mark.asyncio
 async def test_put_leaves_out_omitted_fields_and_keeps_their_values(monkeypatch):
     ergebnis, body, gemerkt = await _aendern_per_put(monkeypatch, _voll(), _antwort_des_modells())
-    assert set(body) == {"title", "ingredients", "instructions", "source", "language"}
+    assert set(body) == {"title", "ingredients", "instructions"}
     assert gemerkt.model_dump() == _voll().model_dump()
     assert ergebnis["portionen"] == 6
 
@@ -1216,3 +1241,262 @@ def test_unknown_category_becomes_sonstiges(wert):
 def test_known_category_arrives_in_the_payload():
     rezept = _antwort_des_modells(ingredients=[{"name": "Möhre", "category": "Obst & Gemüse"}])
     assert recipes._payload(rezept)["ingredients"][0]["category"] == "Obst & Gemüse"
+
+
+# --- modify_recipe starts from the state in the app (#134) ------------------
+
+
+def _in_der_app_geaendert(**felder):
+    """The saved recipe after somebody improved it in the app."""
+    basis = baue_rezept()
+    antwort = api_antwort(
+        basis,
+        title="Omas Couscous",
+        description="Mit Zitrone, so mögen es die Kinder.",
+        servings=6,
+        prepTime=20,
+        rating=5,
+        imageUrl="https://example.test/bild.jpg",
+        source="manual",
+    )
+    antwort["ingredients"][1]["ingredient"] = {
+        "id": "i9",
+        "name": "Aubergine",
+        "category": "Obst & Gemüse",
+    }
+    antwort["ingredients"][1].update(amount="0.5", unit="kg")
+    antwort.update(felder)
+    return antwort
+
+
+def _app(get_status=200, get_body=None, put_status=200):
+    anfragen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        anfragen.append(request)
+        if request.method == "GET":
+            if isinstance(get_body, str):
+                return httpx.Response(get_status, text=get_body)
+            return httpx.Response(get_status, json=get_body or _in_der_app_geaendert())
+        return httpx.Response(put_status, json={"id": "abc-123"})
+
+    return anfragen, httpx.MockTransport(handler)
+
+
+def _gespeichert(monkeypatch, antwort_der_ki=None):
+    """A recipe saved by phone; the model echoes what it was given unless told otherwise."""
+    recipes._stand("telefon").saved = ("abc-123", baue_rezept())
+    prompts = []
+
+    async def fake(query: str) -> Recipe:
+        prompts.append(query)
+        if antwort_der_ki:
+            return antwort_der_ki
+        roh = query.split("als JSON:\n\n", 1)[1].split("\n\nÄndere es so:", 1)[0]
+        return Recipe.model_validate_json(roh)
+
+    monkeypatch.setattr(recipes, "_generate_recipe", fake)
+    return prompts
+
+
+async def _aendern(transport, change="mit Minze"):
+    return await handle_modify_recipe({"change": change}, transport=transport)
+
+
+@pytest.mark.asyncio
+async def test_changes_made_in_the_app_survive_a_change_by_phone(monkeypatch):
+    prompts = _gespeichert(monkeypatch)
+    anfragen, transport = _app()
+
+    ergebnis = await _aendern(transport)
+
+    assert ergebnis["ok"] is True
+    assert [r.method for r in anfragen] == ["GET", "PUT"]
+    assert anfragen[0].url.path == "/api/agent/recipes/abc-123"
+    assert anfragen[0].headers["authorization"] == "Bearer geheim"
+    assert "Omas Couscous" in prompts[0] and "Aubergine" in prompts[0]
+    body = json.loads(anfragen[1].content)
+    assert body["title"] == "Omas Couscous"
+    assert body["description"] == "Mit Zitrone, so mögen es die Kinder."
+    assert body["servings"] == 6 and body["prepTime"] == 20
+    assert body["tags"] == ["schnell"]
+    assert body["ingredients"] == [
+        {"name": "Couscous", "amount": 100.0, "unit": "g", "category": "Sonstiges"},
+        {"name": "Aubergine", "amount": 0.5, "unit": "kg", "category": "Obst & Gemüse"},
+    ]
+    # Omitted fields stay as they are on the server.
+    assert not {"source", "language", "imageUrl", "rating", "components", "sourceUrl"} & set(body)
+
+
+@pytest.mark.asyncio
+async def test_description_added_in_the_app_can_be_deleted_by_phone(monkeypatch):
+    basis = baue_rezept()
+    neu = Recipe(
+        title="Omas Couscous",
+        description=None,
+        ingredients=basis.ingredients,
+        instructions=basis.instructions,
+    )
+    _gespeichert(monkeypatch, neu)
+    anfragen, transport = _app()
+
+    await _aendern(transport, "lösch die Beschreibung")
+
+    body = json.loads(anfragen[1].content)
+    assert body["description"] is None
+    assert "tags" not in body and "prepTime" not in body and "servings" not in body
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "status, body",
+    [
+        (500, {"error": "x"}),
+        (502, "<html>Bad gateway</html>"),
+        (401, {"error": "Unauthorized"}),
+        (200, "not json"),
+        (200, {"id": "abc-123"}),
+        (200, _in_der_app_geaendert(ingredients=[{"amount": "1", "unit": "g"}])),
+        (200, _in_der_app_geaendert(tags=None)),
+    ],
+)
+async def test_failed_read_changes_nothing(monkeypatch, status, body):
+    prompts = _gespeichert(monkeypatch)
+    vorher = recipes._stand("telefon").saved
+    anfragen, transport = _app(status, body)
+
+    ergebnis = await _aendern(transport)
+
+    assert ergebnis["ok"] is False
+    assert "nichts geändert" in ergebnis["ack"]
+    assert [r.method for r in anfragen] == ["GET"] and prompts == []
+    assert recipes._stand("telefon").saved is vorher
+    assert recipes._stand("telefon").draft is None
+
+
+@pytest.mark.asyncio
+async def test_network_error_while_reading_changes_nothing(monkeypatch):
+    prompts = _gespeichert(monkeypatch)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET"
+        raise httpx.ReadTimeout("zu langsam")
+
+    ergebnis = await _aendern(httpx.MockTransport(handler))
+
+    assert ergebnis["ok"] is False and "nichts geändert" in ergebnis["ack"]
+    assert prompts == [] and recipes._stand("telefon").saved is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("get_status, put_status", [(404, 200), (200, 404)])
+async def test_recipe_deleted_in_the_app_is_not_created_again(monkeypatch, get_status, put_status):
+    _gespeichert(monkeypatch)
+    anfragen, transport = _app(get_status, put_status=put_status)
+
+    ergebnis = await _aendern(transport)
+
+    assert ergebnis["ok"] is False and "nicht mehr" in ergebnis["ack"]
+    assert "speichern" not in ergebnis["ack"]
+    assert "POST" not in [r.method for r in anfragen]
+    assert recipes._stand("telefon").saved is None
+    assert recipes._stand("telefon").draft is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "felder",
+    [
+        {"components": [{"name": "Soße", "ingredients": [], "instructions": ["Rühren"]}]},
+        {
+            "components": [
+                {"name": "Teig", "ingredients": [], "instructions": ["a"]},
+                {"name": "Belag", "ingredients": [], "instructions": ["b"]},
+            ]
+        },
+        {"title": "x" * 201},
+        {"instructions": []},
+    ],
+)
+async def test_recipe_that_would_lose_something_is_left_to_the_app(monkeypatch, felder):
+    prompts = _gespeichert(monkeypatch)
+    anfragen, transport = _app(get_body=_in_der_app_geaendert(**felder))
+
+    ergebnis = await _aendern(transport)
+
+    assert ergebnis == {"ok": False, "ack": "Dieses Rezept kann ich nur in der App ändern."}
+    assert [r.method for r in anfragen] == ["GET"] and prompts == []
+
+
+@pytest.mark.asyncio
+async def test_empty_component_list_is_not_a_tab(monkeypatch):
+    _gespeichert(monkeypatch)
+    anfragen, transport = _app(get_body=_in_der_app_geaendert(components=[]))
+
+    assert (await _aendern(transport))["ok"] is True
+    assert [r.method for r in anfragen] == ["GET", "PUT"]
+
+
+# --- read_recipe: ingredients per tab, amount 0 (#135) ----------------------
+
+
+def _mit_reitern():
+    return _rezept_mit(
+        servings=4,
+        instructions=["flach"],
+        ingredients=[
+            _zutat("300", name="Mehl"),
+            _zutat("150", name="Butter"),
+            _zutat("0", "prise", "Salz"),
+        ],
+        components=[
+            {
+                "name": "Teig",
+                "instructions": ["Kneten"],
+                "ingredients": [
+                    {"name": "Mehl", "amount": 300, "unit": "g"},
+                    {"name": "Butter", "amount": 100, "unit": "g"},
+                    {"name": "Salz", "amount": 0, "unit": "prise"},
+                ],
+            },
+            {
+                "name": "Streusel",
+                "instructions": ["Krümeln"],
+                "ingredients": [
+                    {"name": "Butter", "amount": 50, "unit": "g"},
+                    {"name": "Zucker", "amount": 2, "unit": "EL"},
+                    {"name": "Zimt"},
+                    "kaputt",
+                ],
+            },
+        ],
+    )
+
+
+@pytest.mark.asyncio
+async def test_read_recipe_gives_ingredients_per_tab_and_drops_zero():
+    e = await _lesen(_mit_reitern())
+
+    assert e["zutaten"] == ["300 Gramm Mehl", "150 Gramm Butter", "Salz"]
+    assert [r["zutaten"] for r in e["reiter"]] == [
+        ["300 Gramm Mehl", "100 Gramm Butter", "Salz"],
+        ["50 Gramm Butter", "2 Esslöffel Zucker", "Zimt"],
+    ]
+
+
+@pytest.mark.asyncio
+async def test_read_recipe_scales_tab_ingredients_like_the_flat_list():
+    transport, _ = _antwort(200, _mit_reitern())
+
+    e = await recipes.handle_read_recipe({"recipe_id": "abc", "portionen": 6}, transport=transport)
+
+    assert e["zutaten"] == ["450 Gramm Mehl", "225 Gramm Butter", "Salz"]
+    assert [r["zutaten"] for r in e["reiter"]] == [
+        ["450 Gramm Mehl", "150 Gramm Butter", "Salz"],
+        ["75 Gramm Butter", "3 Esslöffel Zucker", "Zimt"],
+    ]
+
+
+def test_read_recipe_description_names_tab_ingredients():
+    beschreibung = next(s for s in ALL_TOOL_SCHEMAS if s["name"] == "read_recipe")["description"]
+    assert "Jeder Reiter hat auch eigene 'zutaten'" in beschreibung

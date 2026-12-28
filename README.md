@@ -230,7 +230,9 @@ with web API, Home Assistant or Zeroconf `addUser` with our app ID (measured
   a summary to read out. For refinements ("less cream"), the recipe is generated
   again. When the caller agrees, `confirm_recipe` posts to
   `POST /api/agent/recipes`. Mise-en-Place adds the nutrition values
-  fire-and-forget.
+  fire-and-forget. A later `modify_recipe` first reads the recipe back
+  (`GET /api/agent/recipes/{id}`), so edits made in the app are kept. A recipe
+  with components (tabs) can only be changed in the app.
 - **Search the cookbook:** `search_recipes` (`GET /api/agent/recipes`, search text
   and filters `quick`, `proteinRich`, `fiberRich`), `similar_recipes`
   (`/{id}/similar`) and `read_recipe` (`/{id}`, for questions about ingredients,
