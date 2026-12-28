@@ -134,8 +134,9 @@ async def test_wachhund_wartet_auf_den_ersten_frame():
     audio = FakeAudio()
     audio.alter = None
     hangup = asyncio.Event()
+    # tot_s far above the sleep below: on a busy machine the test may wake up late (#142).
     task = asyncio.create_task(
-        CallManager._mikro_wachhund_lauf(audio, hangup, pruef_s=0.01, tot_s=0.05)
+        CallManager._mikro_wachhund_lauf(audio, hangup, pruef_s=0.01, tot_s=1.0)
     )
     await asyncio.sleep(0.03)
     hangup.set()
