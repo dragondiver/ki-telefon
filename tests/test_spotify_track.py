@@ -349,3 +349,15 @@ def test_beste_wahl_ohne_titeltreffer_bleibt_beim_ersten():
 )
 def test_short_words_and_apostrophes_still_match(wish, candidate):
     assert spotify._passt_zum_wunsch(wish, candidate)
+
+
+@pytest.mark.parametrize(
+    "wish, candidate",
+    [
+        ("Go West", "Go - Original Mix"),
+        ("Kiss me", "Me (feat. Taylor)"),
+        ("Come with us", "Us - Remastered"),
+    ],
+)
+def test_a_short_title_without_its_addition_must_be_the_whole_wish(wish, candidate):
+    assert not spotify._passt_zum_wunsch(wish, candidate)
