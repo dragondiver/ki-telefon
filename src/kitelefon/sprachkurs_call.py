@@ -87,6 +87,12 @@ def _sitzung_abschliessen(conn, session_id, **felder) -> bool:
     return lernzustand.sitzung_abschliessen(conn, session_id, **felder)
 
 
+def _sitzung_abschliessen_oder_werfen(conn, session_id, **felder) -> None:
+    """Trifft der Abschluss keine Zeile, gilt er als fehlgeschlagen (-> Spool)."""
+    if not _sitzung_abschliessen(conn, session_id, **felder):
+        raise RuntimeError(f"Abschluss der Sitzung {session_id} hat keine Zeile getroffen")
+
+
 def _prompt(kontext: str) -> str:
     from sprachkurs import prompt
 
@@ -181,7 +187,7 @@ class SprachkursCall:
             try:
                 conn = _verbinden()
                 try:
-                    _sitzung_abschliessen(
+                    _sitzung_abschliessen_oder_werfen(
                         conn,
                         self.session_id,
                         duration_s=duration_s,
@@ -361,7 +367,7 @@ def _spool_datei_nachtragen(pfad: Path, daten: dict[str, Any], learner_name: str
                 learner_id, aktuelles_level = _learner_level(conn, learner_name)
                 level = daten.get("level", aktuelles_level)
                 session_id = _sitzung_anlegen(conn, learner_id, level)
-            _sitzung_abschliessen(
+            _sitzung_abschliessen_oder_werfen(
                 conn,
                 session_id,
                 duration_s=daten.get("duration_s"),

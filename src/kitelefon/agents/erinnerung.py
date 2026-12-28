@@ -12,9 +12,10 @@ es im Projekt nur eine Art gibt, Claude strukturiert zu befragen.
 from __future__ import annotations
 
 import logging
+from typing import Annotated
 
 import anthropic
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import AfterValidator, BaseModel, Field, ValidationError
 
 from kitelefon.memory import MAX_FAKTEN
 
@@ -55,7 +56,10 @@ Zusammenfassung:
 
 
 class Erinnerung(BaseModel):
-    fakten: list[str] = Field(default_factory=list, max_length=MAX_FAKTEN)
+    # Zu viele Fakten werden gekuerzt; max_length verwuerfe die ganze Erinnerung.
+    fakten: Annotated[list[str], AfterValidator(lambda f: f[:MAX_FAKTEN])] = Field(
+        default_factory=list, description=f"Höchstens {MAX_FAKTEN}."
+    )
     zusammenfassung: str = Field(default="", max_length=300)
 
 
@@ -108,6 +112,8 @@ async def destilliere(verlauf: list[tuple[str, str]]) -> Erinnerung | None:
         if response.stop_reason == "refusal":
             log.warning("Erinnerung: Modell hat abgelehnt")
             return None
+        if response.parsed_output is None:
+            log.warning("Erinnerung: keine Antwort, stop_reason=%s", response.stop_reason)
         return response.parsed_output
     except anthropic.APIError as exc:
         log.warning("Erinnerung konnte nicht destilliert werden: %s", exc)

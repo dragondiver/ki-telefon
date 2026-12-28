@@ -170,9 +170,13 @@ wird sie nicht versucht.
 ### Delegation (Phase 2, vorbereitet)
 
 `delegate_task(agent_type, description, deliver_via, deliver_to)` schreibt
-nur in SQLite (`tasks.db`). Wer die Queue abarbeitet, ist bewusst kein Teil
+in Postgres, wenn `KITELEFON_TASKS_DATABASE_URL` gesetzt ist, und in SQLite
+(`tasks.db`), wenn die Variable leer oder die Datenbank nicht erreichbar ist.
+Eine gepufferte Aufgabe, die Postgres später wegen ihres Inhalts ablehnt, steht
+als `failed` in `tasks.db`; eine neue, die es ablehnt, wird nicht gespeichert,
+und das Modell soll sie noch einmal aufgeben. Wer die Queue abarbeitet, ist bewusst kein Teil
 dieses Repos — ein allgemeiner, mehrere-Provider-fähiger Agent auf eigener
-Hardware ist als separates Vorhaben geplant, `tasks.db` bleibt der stabile
+Hardware ist als separates Vorhaben geplant, die Aufgabentabelle bleibt der stabile
 Vertrag dazwischen. Details:
 `docs/superpowers/specs/2026-08-09-delegations-schnittstelle-design.md`.
 

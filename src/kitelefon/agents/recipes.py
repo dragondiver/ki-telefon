@@ -2,17 +2,17 @@
 
 Flow:
   1. suggest_recipe(query): Claude generiert strukturiertes Rezept,
-     in _draft gespeichert. Rückgabe = kurze, vorlesbare Zusammenfassung
+     als Entwurf (`_Stand.draft`) gespeichert. Rückgabe = kurze, vorlesbare Zusammenfassung
      für die Realtime-KI.
   2. Nutzer diskutiert mit Realtime-KI → ggf. suggest_recipe erneut
-     (überschreibt _draft).
-  3. confirm_recipe(): _draft an mise-en-place posten. Die zurückgegebene
-     id merken wir uns in _saved.
+     (überschreibt den Entwurf).
+  3. confirm_recipe(): Entwurf an mise-en-place posten. Die zurückgegebene
+     id merken wir uns in `_Stand.saved`.
   4. modify_recipe(change): ändert den Entwurf — oder, wenn schon
      gespeichert wurde, das gespeicherte Rezept per PUT. Ohne das legte
      jede Verfeinerung nach dem Speichern ein zweites, fast identisches
      Rezept an.
-  5. discard_recipe(): _draft verwerfen.
+  5. discard_recipe(): Entwurf verwerfen.
 
 Entwurf und gespeichertes Rezept gehören einem Aufrufer: dem Telefon
 (Standard) oder dem Werkzeug-Dienst (Elektra, Küchen-Display; sie teilen sich
@@ -550,9 +550,10 @@ def _treffer_ergebnis(daten: dict, gesamt: int | None) -> dict:
 async def handle_search_recipes(args: dict, transport=None) -> dict:
     q = str(args.get("q") or "").strip()[:200]
     roh = args.get("filter") or []
-    if isinstance(roh, str):
+    if not isinstance(roh, list):
         roh = [roh]
     filter_ = [f for f in roh if f in FILTER]
+    unbekannt = [str(f)[:40] for f in roh if f not in FILTER]
     params: dict = {"limit": MAX_TREFFER}
     if q:
         params["q"] = q
@@ -562,7 +563,15 @@ async def handle_search_recipes(args: dict, transport=None) -> dict:
     if fehler:
         return fehler
     total = daten.get("total")
-    return _treffer_ergebnis(daten, total if isinstance(total, int) else None)
+    ergebnis = _treffer_ergebnis(daten, total if isinstance(total, int) else None)
+    if unbekannt:
+        log.warning("kochbuch: unbekannte Filter ignoriert: %s", ", ".join(unbekannt))
+        ergebnis["ignorierte_filter"] = unbekannt
+        ergebnis["hinweis"] = (
+            f"Diese Filter gibt es nicht, sie wurden ignoriert: {', '.join(unbekannt)}. "
+            "Die Treffer sind danach nicht gefiltert."
+        )
+    return ergebnis
 
 
 async def handle_similar_recipes(args: dict, transport=None) -> dict:

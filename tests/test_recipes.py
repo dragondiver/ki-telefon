@@ -584,6 +584,11 @@ async def test_suche_vertrag_und_anfrage():
                 "hauptzutaten": ["Hähnchen", "Kartoffel"],
             }
         ],
+        "ignorierte_filter": ["vegan"],
+        "hinweis": (
+            "Diese Filter gibt es nicht, sie wurden ignoriert: vegan. "
+            "Die Treffer sind danach nicht gefiltert."
+        ),
     }
 
 

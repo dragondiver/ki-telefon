@@ -9,6 +9,20 @@ import psycopg
 
 log = logging.getLogger(__name__)
 
+# Postgres lehnt die Zeile wegen ihres Inhalts ab (z.B. NUL-Byte): ein zweiter
+# Versuch mit denselben Werten scheitert wieder. ProgramLimitExceeded ist eine
+# Unterklasse von OperationalError, deshalb vor den Verbindungsfehlern fangen.
+ZEILENFEHLER = (
+    psycopg.DataError,
+    psycopg.IntegrityError,
+    psycopg.errors.ProgramLimitExceeded,
+    ValueError,
+)
+
+
+class AufgabeAbgelehnt(Exception):
+    """Eine neue Aufgabe ist wegen ihres Inhalts nicht gespeichert worden."""
+
 
 class TaskSink(Protocol):
     """Wohin eine Delegation geschrieben wird — lokal oder remote.
@@ -26,7 +40,12 @@ class TaskSink(Protocol):
         deliver_to: str | None,
         payload: dict[str, Any],
         konsument: str | None = None,
-    ) -> int: ...
+    ) -> int | None:
+        """Die Task-Id, oder None, solange die Aufgabe nur lokal gepuffert ist.
+
+        Wirft AufgabeAbgelehnt, wenn die Remote-Queue den Inhalt nicht nimmt.
+        """
+        ...
 
     def nachtraeglich_per_mail(self, task_id: int, an: str) -> bool:
         """Ein bereits zugestelltes Ergebnis zusaetzlich per Mail schicken.
@@ -154,6 +173,11 @@ class TaskQueue:
         with self._connect() as conn:
             conn.execute("UPDATE tasks SET status='synced' WHERE id=?", (task_id,))
 
+    def mark_failed(self, task_id: int) -> None:
+        """Die Remote-Queue lehnt die Zeile ab — aufheben, nicht erneut versuchen."""
+        with self._connect() as conn:
+            conn.execute("UPDATE tasks SET status='failed' WHERE id=?", (task_id,))
+
     # Die Vorgaben im Protocol greifen nur bei ausdruecklicher Vererbung —
     # strukturell geprueft fehlen sie hier einfach. Ohne diese drei Methoden
     # wirft ein Rueckruf einen AttributeError, sobald der lokale Puffer im
@@ -242,7 +266,7 @@ class RemoteTaskQueue:
                 conn.commit()
                 return cur.rowcount == 1
         except psycopg.Error as exc:
-            log.warning("Zustellung von #%s nicht vermerkt: %s", task_id, exc)
+            log.warning("Zustellung von #%s nicht vermerkt: %s", task_id, type(exc).__name__)
             return False
 
     def zustellung_aendern(self, task_id: int, weg: str, an: str) -> bool:
@@ -289,7 +313,7 @@ class RemoteTaskQueue:
                 conn.commit()
                 return cur.rowcount == 1
         except Exception as e:  # noqa: BLE001 — mitten im Gespraech, nie werfen
-            log.warning("Mail-Nachreichung fuer #%s fehlgeschlagen: %s", task_id, e)
+            log.warning("Mail-Nachreichung fuer #%s fehlgeschlagen: %s", task_id, type(e).__name__)
             return False
 
     def __init__(self, database_url: str, fallback: TaskQueue):
@@ -305,7 +329,7 @@ class RemoteTaskQueue:
         deliver_to: str | None,
         payload: dict[str, Any],
         konsument: str | None = None,
-    ) -> int:
+    ) -> int | None:
         if agent_type not in VALID_AGENT_TYPES:
             raise ValueError(f"invalid agent_type: {agent_type!r}")
         if deliver_via not in VALID_DELIVER_VIA:
@@ -320,11 +344,13 @@ class RemoteTaskQueue:
                 payload,
                 konsument,
             )
-            self._flush_fallback()
-            return task_id
+        except ZEILENFEHLER as e:
+            # Nur der Typ, siehe mail_aus_gespraech.
+            log.error("Aufgabe abgelehnt, nicht gespeichert: %s", type(e).__name__)
+            raise AufgabeAbgelehnt(type(e).__name__) from None
         except psycopg.Error as e:
-            log.warning("Queue nicht erreichbar (%s) — Aufgabe lokal gepuffert", e)
-            return self._fallback.enqueue(
+            log.warning("Queue nicht erreichbar (%s) — Aufgabe lokal gepuffert", type(e).__name__)
+            self._fallback.enqueue(
                 agent_type=agent_type,
                 description=description,
                 deliver_via=deliver_via,
@@ -332,6 +358,11 @@ class RemoteTaskQueue:
                 payload=payload,
                 konsument=konsument,
             )
+            # Die lokale Id gehoert in Postgres einer anderen Zeile und darf
+            # deshalb nicht nach draussen.
+            return None
+        self._flush_fallback()
+        return task_id
 
     def _insert(
         self,
@@ -381,7 +412,12 @@ class RemoteTaskQueue:
             return row[0]
 
     def _flush_fallback(self) -> None:
-        """Lokal gepufferte Aufgaben nachschieben. Fehler hier sind nicht fatal."""
+        """Lokal gepufferte Aufgaben nachschieben. Fehler hier sind nicht fatal.
+
+        Eine Zeile, die Postgres wegen ihres Inhalts ablehnt (z.B. NUL-Byte),
+        bleibt mit status='failed' in der lokalen Datei und haelt die
+        folgenden nicht auf.
+        """
         for task in self._fallback.list_pending():
             try:
                 self._insert(
@@ -392,6 +428,22 @@ class RemoteTaskQueue:
                     json.loads(task["payload_json"]) if task["payload_json"] else {},
                     task["konsument"],
                 )
-            except psycopg.Error:
+            except ZEILENFEHLER as e:
+                self._aufgeben(task["id"], e)
+                continue
+            except (psycopg.OperationalError, psycopg.InterfaceError):
                 return  # Verbindung wieder weg — Rest bleibt im Puffer
+            except psycopg.Error as e:
+                # Weder Verbindung noch diese Zeile (z.B. Schema): liegen lassen.
+                log.error("Puffer nicht nachgeschoben: %s", type(e).__name__)
+                return
             self._fallback.mark_synced(task["id"])
+
+    def _aufgeben(self, lokale_id: int, fehler: Exception) -> None:
+        # Nur der Typ, siehe mail_aus_gespraech.
+        log.error(
+            "Gepufferte Aufgabe (lokal #%s) abgelehnt: %s — bleibt als 'failed' in tasks.db",
+            lokale_id,
+            type(fehler).__name__,
+        )
+        self._fallback.mark_failed(lokale_id)
