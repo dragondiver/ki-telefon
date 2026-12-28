@@ -208,11 +208,14 @@ with web API, Home Assistant or Zeroconf `addUser` with our app ID (measured
 
 ### Delegation (Phase 2, prepared)
 
-`delegate_task(agent_type, description, deliver_via, deliver_to)` only writes
-to SQLite (`tasks.db`). Which program works through the queue is deliberately not
+`delegate_task(agent_type, description, deliver_via, deliver_to)` writes to
+Postgres when `KITELEFON_TASKS_DATABASE_URL` is set, and to SQLite (`tasks.db`)
+when it is empty or the database is not reachable. A buffered task that Postgres
+later rejects because of its content stays as `failed` in `tasks.db`; a new task
+that it rejects is not stored, and the model is asked to give it again. Which program works through the queue is deliberately not
 part of this repository. A general agent for several providers on its own
-hardware is planned as a separate project. `tasks.db` stays the stable contract
-between the two. Details:
+hardware is planned as a separate project. The task table stays the stable
+contract between the two. Details:
 `docs/superpowers/specs/2026-08-09-delegations-schnittstelle-design.md`.
 
 Mails go only to the names in `KITELEFON_PERSONEN` and to addresses from

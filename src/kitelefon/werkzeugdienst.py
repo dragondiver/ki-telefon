@@ -11,7 +11,9 @@ OpenAI unter denselben Namen an und reicht Aufrufe durch.
     POST /werkzeuge/<name>   -> {"ergebnis": <was der Handler zurueckgibt>}
     X-Agent-Token: <geheim>  Pflicht
 
-    401 Token · 404 unbekanntes Werkzeug oder Pfad · 400 kein JSON
+    401 Token · 404 unbekanntes Werkzeug oder Pfad · 413 über MAX_BODY
+    411 Transfer-Encoding statt Content-Length
+    400 kein JSON oder unlesbare Content-Length
 
 Bewusst ohne Web-Framework, wie `rueckruf.py`: zwei Routen, stdlib reicht.
 Nicht fernbedienbar ist `ergebnis_per_mail` — es braucht einen laufenden
@@ -26,7 +28,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable
 
-from kitelefon.rueckruf import token_gleich
+from kitelefon.rueckruf import _Fehler, koerper_laenge, token_gleich
 from kitelefon.tools import ALL_TOOL_SCHEMAS, NUR_NAME_LOGGEN
 
 log = logging.getLogger(__name__)
@@ -48,6 +50,8 @@ def _antwort(status: int, daten: dict) -> bytes:
         401: "Unauthorized",
         404: "Not Found",
         405: "Method Not Allowed",
+        411: "Length Required",
+        413: "Content Too Large",
     }
     koerper = json.dumps(daten, ensure_ascii=False).encode()
     kopf = [
@@ -69,7 +73,7 @@ async def _lies(reader: asyncio.StreamReader) -> tuple[str, str, dict[str, str],
             name, wert = z.split(":", 1)
             # Nur HTTP-Leerraum, siehe rueckruf.py.
             kopfzeilen[name.strip().lower()] = wert.strip(" \t\r\n")
-    laenge = min(int(kopfzeilen.get("content-length", "0") or 0), MAX_BODY)
+    laenge = koerper_laenge(kopfzeilen, MAX_BODY)
     # Ohne Frist hielte ein Client mit Content-Length und ohne Body die
     # Verbindung endlos offen (der Dienst prueft den Token erst danach).
     koerper = (
@@ -87,6 +91,11 @@ def make_handler(ausfuehren: Ausfuehren, *, token: str):
         try:
             try:
                 methode, pfad, kopf, koerper = await _lies(reader)
+            except _Fehler as e:
+                log.warning("Werkzeug-Anfrage abgewiesen (%d): %s", e.status, e.text)
+                writer.write(_antwort(e.status, {"message": e.text}))
+                await writer.drain()
+                return
             except (TimeoutError, asyncio.IncompleteReadError, ConnectionError, ValueError) as e:
                 log.warning("Werkzeug-Anfrage kaputt: %s", e)
                 return

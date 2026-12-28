@@ -374,9 +374,16 @@ class RealtimeSession:
         name = event.get("name", "")
         call_id = event.get("call_id", "")
         try:
-            args = json.loads(event.get("arguments", "{}"))
-        except json.JSONDecodeError:
-            args = {}
+            args = json.loads(event.get("arguments") or "{}")
+            if not isinstance(args, dict):
+                raise ValueError("JSON-Objekt erwartet")
+        except (TypeError, ValueError) as exc:
+            # Nicht mit {} ausfuehren: das taete etwas anderes als gewollt.
+            # Der Inhalt bleibt aus dem Log.
+            log.warning("Tool %s: Argumente unlesbar (%s)", name, type(exc).__name__)
+            fehler = {"ok": False, "error": "arguments unreadable"}
+            await self._tool_ergebnis_senden(name, call_id, fehler)
+            return
         # Ohne diese beiden Zeilen sieht man im Protokoll nur, DASS gesucht
         # wurde, nicht wonach — das machte die Fehlersuche zum Ratespiel.
         nur_name = name in NUR_NAME_LOGGEN
@@ -407,6 +414,14 @@ class RealtimeSession:
             else:
                 log.info("Tool-Ergebnis %s: %s", name, result)
 
+        await self._tool_ergebnis_senden(name, call_id, result)
+
+    async def _tool_ergebnis_senden(self, name: str, call_id: str, result: Any) -> None:
+        try:
+            output = json.dumps(result)
+        except (TypeError, ValueError, RecursionError) as exc:
+            log.error("Tool %s: Ergebnis nicht serialisierbar (%s)", name, type(exc).__name__)
+            output = json.dumps({"ok": False, "error": "result unreadable"})
         await self._transport.send(
             json.dumps(
                 {
@@ -414,7 +429,7 @@ class RealtimeSession:
                     "item": {
                         "type": "function_call_output",
                         "call_id": call_id,
-                        "output": json.dumps(result),
+                        "output": output,
                     },
                 }
             )

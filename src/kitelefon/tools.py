@@ -12,7 +12,7 @@ from kitelefon.personen import (
     mail_ziel_fehler,
     mail_ziel_pruefen,
 )
-from kitelefon.tasks import TaskSink
+from kitelefon.tasks import AufgabeAbgelehnt, TaskSink
 
 DELEGATE_TASK_TOOL_SCHEMA: dict[str, Any] = {
     "type": "function",
@@ -618,7 +618,8 @@ class DelegateTaskArgs(BaseModel):
 
 
 class ZustellungAendernArgs(BaseModel):
-    task_id: int
+    # None, wenn delegate_task keine Id geliefert hat (Aufgabe noch im Puffer).
+    task_id: int | None = None
     deliver_via: Literal["email", "callback", "elektra"]
     deliver_to: str | None = None
 
@@ -641,13 +642,31 @@ def handle_delegate_task(raw_args: dict[str, Any], queue: TaskSink) -> dict[str,
         if deliver_to is None:
             return {"ok": False, "error": mail_ziel_fehler()}
 
-    task_id = queue.enqueue(
-        agent_type=args.agent_type,
-        description=args.description,
-        deliver_via=args.deliver_via,
-        deliver_to=deliver_to,
-        payload=raw_args,
-    )
+    try:
+        task_id = queue.enqueue(
+            agent_type=args.agent_type,
+            description=args.description,
+            deliver_via=args.deliver_via,
+            deliver_to=deliver_to,
+            payload=raw_args,
+        )
+    except AufgabeAbgelehnt:
+        return {
+            "ok": False,
+            "error": (
+                "Die Aufgabe konnte nicht gespeichert werden und ist nicht angelegt. "
+                "Sag das ehrlich und gib sie in anderen Worten noch einmal auf."
+            ),
+        }
+    if task_id is None:
+        return {
+            "ok": True,
+            "ack": (
+                "Aufgabe ist notiert, aber noch nicht übergeben: Die Datenbank ist gerade "
+                "nicht erreichbar, sie geht später raus. Es gibt noch keine task_id, "
+                "zustellung_aendern geht für diese Aufgabe nicht."
+            ),
+        }
     return {
         "ok": True,
         "task_id": task_id,
@@ -732,6 +751,14 @@ def handle_zustellung_aendern(raw_args: dict[str, Any], queue: TaskSink) -> dict
         args = ZustellungAendernArgs.model_validate(raw_args)
     except ValidationError as e:
         return {"ok": False, "error": str(e)}
+
+    if args.task_id is None:
+        return {
+            "ok": False,
+            "error": (
+                "Die Aufgabe ist noch nicht übergeben, ihr Zustellweg lässt sich noch nicht ändern."
+            ),
+        }
 
     deliver_to = args.deliver_to or ""
     if args.deliver_via == "email" and deliver_to.strip():
