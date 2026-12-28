@@ -54,8 +54,8 @@ der Pi 5. (Ein CM5-Versuch scheiterte an defekter Hardware — Historie in
 - **Der allgemeine Agent ist bewusst kein Teil von ki-telefon.** Er ist das Repo
   `heim-agent` und läuft auf raspi-agent. Der Vertrag dazwischen ist die Tabelle
   `tasks` in Postgres (Remote-Queue). Ist sie nicht konfiguriert oder nicht
-  erreichbar, landen Aufgaben lokal in `tasks.db` (SQLite). Dort liegt auch das
-  Gedächtnis der Figuren.
+  erreichbar, landen Aufgaben lokal in `tasks.db` (SQLite). Ist `role_memory` an,
+  liegt dort auch das Gedächtnis der Figuren.
 - **Audio:** `sounddevice` (PortAudio) auf Mac + Pi identisch.
   PCM16 mono 24 kHz — natives Format der OpenAI Realtime API, kein Resampling.
 - **Zielhardware Pi:** Pi 5 (Model B). Pi Zero 2 W explizit nicht Ziel.
