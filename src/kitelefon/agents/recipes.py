@@ -248,7 +248,13 @@ _EINHEIT_LANG = {
     "handvoll": "Handvoll",
 }
 # Spoken units that change in the plural; all others are read as above.
-_UNIT_PLURAL = {"zweig": "Zweige", "stiel": "Stiele"}
+_UNIT_PLURAL = {
+    "zweig": "Zweige",
+    "stiel": "Stiele",
+    "prise": "Prisen",
+    "dose": "Dosen",
+    "packung": "Packungen",
+}
 
 
 def spoken_unit(key: str, amount, fallback: str) -> str:
