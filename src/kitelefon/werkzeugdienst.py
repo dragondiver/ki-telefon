@@ -22,11 +22,11 @@ hängen am Gesprächszustand (`sprachkurs_call.py`), das ist ein eigener Schritt
 """
 
 import asyncio
-import hmac
 import json
 import logging
 from collections.abc import Awaitable, Callable
 
+from kitelefon.rueckruf import token_gleich
 from kitelefon.tools import ALL_TOOL_SCHEMAS, NUR_NAME_LOGGEN
 
 log = logging.getLogger(__name__)
@@ -67,7 +67,8 @@ async def _lies(reader: asyncio.StreamReader) -> tuple[str, str, dict[str, str],
     for z in zeilen[1:]:
         if ":" in z:
             name, wert = z.split(":", 1)
-            kopfzeilen[name.strip().lower()] = wert.strip()
+            # Nur HTTP-Leerraum, siehe rueckruf.py.
+            kopfzeilen[name.strip().lower()] = wert.strip(" \t\r\n")
     laenge = min(int(kopfzeilen.get("content-length", "0") or 0), MAX_BODY)
     # Ohne Frist hielte ein Client mit Content-Length und ohne Body die
     # Verbindung endlos offen (der Dienst prueft den Token erst danach).
@@ -89,7 +90,7 @@ def make_handler(ausfuehren: Ausfuehren, *, token: str):
             except (TimeoutError, asyncio.IncompleteReadError, ConnectionError, ValueError) as e:
                 log.warning("Werkzeug-Anfrage kaputt: %s", e)
                 return
-            if not token or not hmac.compare_digest(kopf.get("x-agent-token", ""), token):
+            if not token or not token_gleich(kopf.get("x-agent-token", ""), token):
                 writer.write(_antwort(401, {"message": "Token fehlt oder stimmt nicht"}))
             elif pfad.rstrip("/") == "/werkzeuge" and methode == "GET":
                 writer.write(_antwort(200, {"werkzeuge": schemas}))
@@ -117,8 +118,15 @@ def make_handler(ausfuehren: Ausfuehren, *, token: str):
                         try:
                             ergebnis = await asyncio.wait_for(ausfuehren(name, args), 30)
                         except Exception as e:  # noqa: BLE001 — der Aufrufer soll es vorlesen koennen
-                            log.exception("Fernaufruf %s fehlgeschlagen", name)
-                            ergebnis = {"ok": False, "error": f"{e.__class__.__name__}: {e}"}
+                            if name in NUR_NAME_LOGGEN:
+                                # Ausnahmetext und Traceback koennen Mailtext
+                                # und Empfaenger enthalten (#104).
+                                kurz = type(e).__name__
+                                log.error("Fernaufruf %s fehlgeschlagen: %s", name, kurz)
+                            else:
+                                log.exception("Fernaufruf %s fehlgeschlagen", name)
+                                kurz = f"{type(e).__name__}: {e}"
+                            ergebnis = {"ok": False, "error": kurz}
                         writer.write(_antwort(200, {"ergebnis": ergebnis}))
             else:
                 writer.write(

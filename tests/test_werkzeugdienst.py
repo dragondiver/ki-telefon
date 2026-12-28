@@ -192,3 +192,54 @@ async def test_body_ohne_daten_haelt_die_verbindung_nicht_endlos(dienst, monkeyp
         writer.close()
     assert roh == b"", "Verbindung wird ohne Antwort geschlossen"
     assert aufrufe == []
+
+
+async def test_fehler_beim_mailwerkzeug_verraet_weder_log_noch_antwort(caplog):
+    """#104: der Ausnahmetext kann Empfaenger und Mailtext enthalten."""
+
+    async def ausfuehren(name, args):
+        raise ValueError(f"kaputt: {args['text']} an {args['an']}")
+
+    srv = await start_server(ausfuehren, host="127.0.0.1", port=0, token="geheim")
+    try:
+        status, antwort = await _anfrage(
+            srv.sockets[0].getsockname()[1],
+            "/werkzeuge/per_mail_schicken",
+            methode="POST",
+            koerper=json.dumps({"text": "streng vertraulich", "an": "a@example.org"}).encode(),
+        )
+    finally:
+        srv.close()
+        await srv.wait_closed()
+    assert status == 200
+    assert antwort["ergebnis"] == {"ok": False, "error": "ValueError"}
+    assert "per_mail_schicken fehlgeschlagen: ValueError" in caplog.text
+    assert "vertraulich" not in caplog.text
+    assert "a@example.org" not in caplog.text
+    assert "Traceback" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "erwartet,gesendet,status",
+    [
+        ("geheim", "gehäim".encode(), 401),
+        ("gehäim", b"falsch", 401),
+        ("gehäim", "gehäim".encode(), 200),
+        ("gehäim", "gehäim".encode("latin-1"), 200),  # so sendet urllib
+        ("voilà", "voilà".encode(), 200),  # endet auf 0xA0
+    ],
+)
+async def test_token_mit_umlaut(erwartet, gesendet, status):
+    async def ausfuehren(name, args):
+        return {}
+
+    srv = await start_server(ausfuehren, host="127.0.0.1", port=0, token=erwartet)
+    try:
+        reader, writer = await asyncio.open_connection("127.0.0.1", srv.sockets[0].getsockname()[1])
+        writer.write(b"GET /werkzeuge HTTP/1.1\r\nX-Agent-Token: " + gesendet + b"\r\n\r\n")
+        roh = await reader.read()
+        writer.close()
+    finally:
+        srv.close()
+        await srv.wait_closed()
+    assert roh.startswith(f"HTTP/1.1 {status} ".encode())
