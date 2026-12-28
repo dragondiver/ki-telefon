@@ -779,5 +779,5 @@ darüber stolperst:
 ## Referenzen
 
 - Make-Magazin „KI-Telefon", Ausgabe 2/26, Dirk Wahl
-- Referenz-Fork lokal: `~/Development/refs/KITELEFON/KI-Telefon/`
-- Architektur-Details, Hardware-Pinbelegung, OpenAI-GA-Eventnamen: `CLAUDE.md`
+- Referenz-Fork lokal: `~/Development/_archiv/refs/KITELEFON/KI-Telefon/`
+- Hardware-Pinbelegung: `docs/verkabelung.md`; Realtime-Sitzung und Eventnamen: `src/kitelefon/realtime.py`
