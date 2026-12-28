@@ -390,15 +390,17 @@ def _post(pfad, laenge, koerper=b""):
     ).encode() + koerper
 
 
-async def _starte(art):
+async def _starte(art, gelaufen=None):
+    gelaufen = [] if gelaufen is None else gelaufen
     if art == "rueckruf":
         srv = await rueckruf.start_server(
-            lambda r: True, host="127.0.0.1", port=0, pfad="/cb", token=TOKEN
+            lambda r: gelaufen.append(r) or True, host="127.0.0.1", port=0, pfad="/cb", token=TOKEN
         )
         pfad = "/cb"
     else:
 
         async def ausfuehren(name, args):
+            gelaufen.append((name, args))
             return {"ok": True}
 
         srv = await werkzeugdienst.start_server(ausfuehren, host="127.0.0.1", port=0, token=TOKEN)

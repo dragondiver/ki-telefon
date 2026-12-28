@@ -9,6 +9,20 @@ import psycopg
 
 log = logging.getLogger(__name__)
 
+# Postgres lehnt die Zeile wegen ihres Inhalts ab (z.B. NUL-Byte): ein zweiter
+# Versuch mit denselben Werten scheitert wieder. ProgramLimitExceeded ist eine
+# Unterklasse von OperationalError, deshalb vor den Verbindungsfehlern fangen.
+ZEILENFEHLER = (
+    psycopg.DataError,
+    psycopg.IntegrityError,
+    psycopg.errors.ProgramLimitExceeded,
+    ValueError,
+)
+
+
+class AufgabeAbgelehnt(Exception):
+    """Eine neue Aufgabe ist wegen ihres Inhalts nicht gespeichert worden."""
+
 
 class TaskSink(Protocol):
     """Wohin eine Delegation geschrieben wird — lokal oder remote.
@@ -27,7 +41,10 @@ class TaskSink(Protocol):
         payload: dict[str, Any],
         konsument: str | None = None,
     ) -> int | None:
-        """Die Task-Id, oder None, solange die Aufgabe nur lokal gepuffert ist."""
+        """Die Task-Id, oder None, solange die Aufgabe nur lokal gepuffert ist.
+
+        Wirft AufgabeAbgelehnt, wenn die Remote-Queue den Inhalt nicht nimmt.
+        """
         ...
 
     def nachtraeglich_per_mail(self, task_id: int, an: str) -> bool:
@@ -327,8 +344,10 @@ class RemoteTaskQueue:
                 payload,
                 konsument,
             )
-            self._flush_fallback()
-            return task_id
+        except ZEILENFEHLER as e:
+            # Nur der Typ, siehe mail_aus_gespraech.
+            log.error("Aufgabe abgelehnt, nicht gespeichert: %s", type(e).__name__)
+            raise AufgabeAbgelehnt(type(e).__name__) from None
         except psycopg.Error as e:
             log.warning("Queue nicht erreichbar (%s) — Aufgabe lokal gepuffert", type(e).__name__)
             self._fallback.enqueue(
@@ -342,6 +361,8 @@ class RemoteTaskQueue:
             # Die lokale Id gehoert in Postgres einer anderen Zeile und darf
             # deshalb nicht nach draussen.
             return None
+        self._flush_fallback()
+        return task_id
 
     def _insert(
         self,
@@ -407,14 +428,11 @@ class RemoteTaskQueue:
                     json.loads(task["payload_json"]) if task["payload_json"] else {},
                     task["konsument"],
                 )
-            except (psycopg.OperationalError, psycopg.InterfaceError) as e:
-                if not isinstance(e, psycopg.errors.ProgramLimitExceeded):
-                    return  # Verbindung wieder weg — Rest bleibt im Puffer
+            except ZEILENFEHLER as e:
                 self._aufgeben(task["id"], e)
                 continue
-            except (psycopg.DataError, psycopg.IntegrityError, ValueError) as e:
-                self._aufgeben(task["id"], e)
-                continue
+            except (psycopg.OperationalError, psycopg.InterfaceError):
+                return  # Verbindung wieder weg — Rest bleibt im Puffer
             except psycopg.Error as e:
                 # Weder Verbindung noch diese Zeile (z.B. Schema): liegen lassen.
                 log.error("Puffer nicht nachgeschoben: %s", type(e).__name__)

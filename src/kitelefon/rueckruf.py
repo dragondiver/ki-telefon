@@ -19,6 +19,7 @@ Der Vertrag mit heim-agent (`deliver.py:_ring`):
     503  gerade im Gespräch — später nochmal
     401  Token fehlt oder stimmt nicht
     400  kein JSON, kein Ergebnis darin, unlesbare task_id oder Content-Length
+    411  Transfer-Encoding statt Content-Length
     413  Body über MAX_BODY
 """
 
@@ -81,6 +82,9 @@ def token_gleich(gesendet: str, erwartet: str) -> bool:
 
 def koerper_laenge(kopf: dict[str, str], maximum: int) -> int:
     """Content-Length pruefen; fehlt sie, gibt es keinen Body."""
+    # Chunked lesen wir nicht: ohne 411 liefe der Aufruf mit leerem Body.
+    if "transfer-encoding" in kopf:
+        raise _Fehler(411, "Content-Length erforderlich")
     roh = kopf.get("content-length", "0")
     if not (roh.isascii() and roh.isdigit()):
         raise _Fehler(400, "Content-Length unlesbar")
@@ -171,6 +175,7 @@ def _antwort(status: int, text: str) -> bytes:
         401: "Unauthorized",
         404: "Not Found",
         405: "Method Not Allowed",
+        411: "Length Required",
         413: "Content Too Large",
         503: "Service Unavailable",
     }.get(status, "Error")

@@ -12,6 +12,7 @@ OpenAI unter denselben Namen an und reicht Aufrufe durch.
     X-Agent-Token: <geheim>  Pflicht
 
     401 Token · 404 unbekanntes Werkzeug oder Pfad · 413 über MAX_BODY
+    411 Transfer-Encoding statt Content-Length
     400 kein JSON oder unlesbare Content-Length
 
 Bewusst ohne Web-Framework, wie `rueckruf.py`: zwei Routen, stdlib reicht.
@@ -49,6 +50,7 @@ def _antwort(status: int, daten: dict) -> bytes:
         401: "Unauthorized",
         404: "Not Found",
         405: "Method Not Allowed",
+        411: "Length Required",
         413: "Content Too Large",
     }
     koerper = json.dumps(daten, ensure_ascii=False).encode()

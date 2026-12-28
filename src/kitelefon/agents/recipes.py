@@ -550,8 +550,6 @@ def _treffer_ergebnis(daten: dict, gesamt: int | None) -> dict:
 async def handle_search_recipes(args: dict, transport=None) -> dict:
     q = str(args.get("q") or "").strip()[:200]
     roh = args.get("filter") or []
-    if isinstance(roh, str):
-        roh = [roh]
     if not isinstance(roh, list):
         roh = [roh]
     filter_ = [f for f in roh if f in FILTER]
