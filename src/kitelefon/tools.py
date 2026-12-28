@@ -1,10 +1,11 @@
 import asyncio
+import math
 from typing import Any, Literal
 
 import httpx
 from pydantic import BaseModel, ValidationError
 
-from kitelefon.agents.recipes import EINHEITEN
+from kitelefon.agents.recipes import EINHEITEN, spoken_unit
 from kitelefon.agents.weather import GET_WEATHER_TOOL_SCHEMA
 from kitelefon.personen import (
     EMPFAENGER,
@@ -811,6 +812,38 @@ def handle_zustellung_aendern(raw_args: dict[str, Any], queue: TaskSink) -> dict
     return {"ok": True, "ack": f"Aufgabe {args.task_id} kommt jetzt {_wohin(args.deliver_via)}."}
 
 
+# The server may store these in another unit (sprigs become "1 Bund").
+_SPRIG_UNITS = ("zweig", "stiel")
+
+
+def _number(value: float) -> str:
+    return str(int(value)) if value == int(value) else str(value)
+
+
+def _sprig_ack(args: AddShoppingItemArgs, data: Any) -> str:
+    """Say what is on the list now; 'amount' in `data` is the line's total.
+
+    Nothing may have been added, so a converted line is not reported as added.
+    """
+    data = data if isinstance(data, dict) else {}
+    name = data.get("name") or args.name
+    liste = data.get("listName", "Einkaufsliste")
+    unit = data.get("unit")
+    try:
+        amount = float(data.get("amount"))
+    except (TypeError, ValueError):
+        amount = 0.0
+    if not (isinstance(unit, str) and unit and math.isfinite(amount) and amount > 0):
+        return f"{name} steht jetzt auf der Einkaufsliste '{liste}'."
+    if unit == args.unit:
+        asked = f"{_number(args.amount)} {spoken_unit(args.unit, args.amount, args.unit)}"
+        return f"{args.name} ({asked}) auf die Einkaufsliste '{liste}' gesetzt."
+    stored = _number(amount)
+    if unit != "stueck":
+        stored += f" {spoken_unit(unit, amount, unit)}"
+    return f"{name} steht jetzt auf der Einkaufsliste '{liste}' (dort {stored})."
+
+
 async def handle_add_shopping_item(
     raw_args: dict[str, Any],
     base_url: str,
@@ -832,6 +865,12 @@ async def handle_add_shopping_item(
                 headers={"Authorization": f"Bearer {secret}"},
             )
         if resp.status_code == 201:
+            if args.unit in _SPRIG_UNITS:
+                try:
+                    data = resp.json()
+                except ValueError:
+                    data = None
+                return {"ok": True, "ack": _sprig_ack(args, data)}
             data = resp.json()
             return {
                 "ok": True,

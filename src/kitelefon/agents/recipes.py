@@ -251,7 +251,7 @@ _EINHEIT_LANG = {
 _UNIT_PLURAL = {"zweig": "Zweige", "stiel": "Stiele"}
 
 
-def _spoken_unit(key: str, amount, fallback: str) -> str:
+def spoken_unit(key: str, amount, fallback: str) -> str:
     """Unit as read aloud: '1 Zweig', but '4 Zweige'."""
     if amount not in (None, 1) and key in _UNIT_PLURAL:
         return _UNIT_PLURAL[key]
@@ -261,7 +261,7 @@ def _spoken_unit(key: str, amount, fallback: str) -> str:
 def _menge(zutat: Ingredient) -> str:
     """Vorlesbare Menge: '200 Gramm Mehl', nicht '200.0 g Mehl'."""
     zahl = int(zutat.amount) if zutat.amount == int(zutat.amount) else zutat.amount
-    einheit = _spoken_unit(zutat.unit, zutat.amount, zutat.unit)
+    einheit = spoken_unit(zutat.unit, zutat.amount, zutat.unit)
     if zutat.unit == "stueck":
         return f"{zahl} {zutat.name}"
     return f"{zahl} {einheit} {zutat.name}"
@@ -814,7 +814,7 @@ def _menge_text(amount, unit, name: str) -> str:
         return name
     # Component ingredients carry free-text units ("EL", "g").
     key = str(unit or "").strip().lower()
-    einheit = "" if key == "stueck" else _spoken_unit(key, zahl, unit or "")
+    einheit = "" if key == "stueck" else spoken_unit(key, zahl, unit or "")
     return " ".join(str(t) for t in (zahl, einheit, name) if t not in (None, ""))
 
 
