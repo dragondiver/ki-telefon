@@ -29,6 +29,7 @@ from pathlib import Path
 import httpx
 from dotenv import load_dotenv
 
+from kitelefon.agents.spotify_login import records_playback, warns_before_expiry
 from kitelefon.personen import SPOTIFY_KONTEN
 
 load_dotenv()
@@ -740,7 +741,7 @@ class SpotifyAccount:
         data["refresh_token"] = new_token
         tmp = self._token_path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(data, indent=2))
-        tmp.chmod(0o600)  # langlebiges Refresh-Token: nicht world-readable
+        tmp.chmod(0o600)  # Refresh-Token: nicht world-readable
         tmp.replace(self._token_path)
         log.debug("rotated refresh token persisted for %s", self.account)
 
@@ -840,6 +841,7 @@ class SpotifyAccount:
     ) -> bool:
         return await self.play_context(client, playlist_uri, device_name)
 
+    @records_playback
     async def play_context(
         self,
         client: httpx.AsyncClient,
@@ -983,6 +985,7 @@ class SpotifyAccount:
         log.error("[%s] Spotify hat die Pause nicht angenommen, Player spielt weiter", self.account)
         return False
 
+    @records_playback
     async def play_uris(
         self,
         client: httpx.AsyncClient,
@@ -1506,6 +1509,7 @@ async def _play_mix(thema: str, roh: object, wer: str, geraet: str = STANDARD_GE
     return {"ok": False, "ack": "Kein Konto eingerichtet."}
 
 
+@warns_before_expiry
 async def handle_spotify_play(args: dict) -> dict:
     """Realtime-Tool-Handler. Gibt {ok, ack} zurück (ack = vorlesbarer Text)."""
     try:

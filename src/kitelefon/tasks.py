@@ -117,7 +117,7 @@ class TaskQueue:
         with self._connect() as conn:
             conn.executescript(SCHEMA)
             # Migration fuer bereits existierende tasks.db-Dateien (SCHEMA
-            # laeuft nur CREATE-once): 'konsument' kam erst mit Plan 3 dazu.
+            # laeuft nur CREATE-once): 'konsument' kam spaeter dazu als die Tabelle.
             # Tolerant gegen einen bereits migrierten Stand.
             try:
                 conn.execute("ALTER TABLE tasks ADD COLUMN konsument TEXT")

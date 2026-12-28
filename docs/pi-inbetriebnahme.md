@@ -245,9 +245,10 @@ Die `token_<name>.json`-Dateien liegen nicht im Repo (gitignored, enthalten
 Refresh-Tokens). Vom Mac kopiert:
 
 ```bash
-scp ~/Development/telefon-ai/token_florian.json \
-    ~/Development/telefon-ai/token_paula.json \
-    ~/Development/telefon-ai/playlists.json \
+scp ~/Development/ki-telefon/token_florian.json \
+    ~/Development/ki-telefon/token_paula.json \
+    ~/Development/ki-telefon/playlists.json \
+    ~/Development/ki-telefon/spotify_logins.json \
     kitelefon.local:~/telefon-ai/
 ```
 

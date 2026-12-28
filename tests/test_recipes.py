@@ -933,3 +933,138 @@ async def test_read_recipe_ohne_naehrwerte_hat_keine_naehrwertzeile():
     assert "naehrwerte_pro_portion" not in e
     e = await _lesen(_rezept_mit(instructions=["A"]))
     assert "naehrwerte_pro_portion" not in e
+
+
+# --- read_recipe with other servings (#82) ----------------------------------
+
+
+def _zutat(amount, unit="g", name="X"):
+    return {"amount": amount, "unit": unit, "ingredient": {"name": name}}
+
+
+async def _lesen_fuer(portionen, *zutaten, servings=4, **felder):
+    body = _rezept_mit(
+        instructions=["300 g Reis kochen"],
+        ingredients=list(zutaten),
+        servings=servings,
+        **felder,
+    )
+    transport, _ = _antwort(200, body)
+    args = {"recipe_id": "abc", "portionen": portionen}
+    return await recipes.handle_read_recipe(args, transport=transport)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "portionen, erwartet",
+    [
+        (8, ["600 Gramm Reis", "6 Eier", "1 Prise Salz", "0 Gramm Pfeffer"]),
+        (2, ["150 Gramm Reis", "1.5 Eier", "1 Prise Salz", "0 Gramm Pfeffer"]),
+        (1, ["75 Gramm Reis", "0.75 Eier", "1 Prise Salz", "0 Gramm Pfeffer"]),
+    ],
+)
+async def test_read_recipe_scales_up_and_down(portionen, erwartet):
+    e = await _lesen_fuer(
+        portionen,
+        _zutat("300", name="Reis"),
+        _zutat("3", "stueck", "Eier"),
+        _zutat("1", "prise", "Salz"),
+        _zutat("0", name="Pfeffer"),
+    )
+    assert e["zutaten"] == erwartet
+    assert e["portionen"] == portionen and e["rezept_portionen"] == 4
+    assert "Schritte" in e["hinweis"] and "nicht umgerechnet" in e["hinweis"]
+    assert e["schritte"] == ["300 g Reis kochen"]
+
+
+@pytest.mark.asyncio
+async def test_read_recipe_same_servings_needs_no_hint():
+    e = await _lesen_fuer(4, _zutat("300"))
+    assert e["zutaten"] == ["300 Gramm X"] and e["rezept_portionen"] == 4
+    assert "hinweis" not in e
+
+
+# (amount, recipe servings, wanted servings, result); the results come from
+# scaleAmount + formatAmount(..., "en") of mise-en-place, run in Node.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "amount, basis, portionen, erwartet",
+    [
+        ("1", 4, 3, "0.75"),
+        ("1", 3, 1, "0.33"),
+        ("2", 3, 1, "0.67"),
+        ("2.01", 2, 1, "1.01"),  # 1.005: round() would give 1.0
+        ("0.25", 2, 1, "0.13"),  # 0.125: half up, not half even
+        ("0.35", 2, 1, "0.18"),
+        ("5.35", 2, 1, "2.68"),
+        ("0.1", 1, 3, "0.3"),
+        ("1000", 4, 6, "1500"),
+        ("1", 100, 1, "0.01"),
+        ("250", 6, 7, "291.67"),
+    ],
+)
+async def test_read_recipe_rounds_like_the_kitchen_display(amount, basis, portionen, erwartet):
+    e = await _lesen_fuer(portionen, _zutat(amount), servings=basis)
+    assert e["zutaten"] == [f"{erwartet} Gramm X"]
+
+
+@pytest.mark.asyncio
+async def test_read_recipe_leaves_missing_amounts_alone():
+    e = await _lesen_fuer(8, _zutat(None), _zutat("etwas"))
+    assert e["zutaten"] == ["Gramm X", "Gramm X"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("servings", [None, 0, -2, "vier", True])
+async def test_read_recipe_without_base_servings_does_not_scale(servings):
+    e = await _lesen_fuer(8, _zutat("300"), servings=servings)
+    assert e["ok"] is True and e["zutaten"] == ["300 Gramm X"]
+    assert e["portionen"] == servings and "rezept_portionen" not in e
+    assert e["hinweis"].startswith("Nicht umgerechnet")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "portionen", [0, -1, 101, 10**400, 2.5, float("inf"), float("nan"), "sechs", "", True, [6]]
+)
+async def test_read_recipe_rejects_unusable_portionen(portionen):
+    e = await _lesen_fuer(portionen, _zutat("300"))
+    assert e["ok"] is True and e["zutaten"] == ["300 Gramm X"]
+    assert e["portionen"] == 4 and "rezept_portionen" not in e
+    assert e["hinweis"].startswith("Nicht umgerechnet")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("portionen", [8.0, "8"])
+async def test_read_recipe_accepts_whole_number_in_other_form(portionen):
+    e = await _lesen_fuer(portionen, _zutat("300"))
+    assert e["zutaten"] == ["600 Gramm X"] and e["portionen"] == 8
+
+
+@pytest.mark.asyncio
+async def test_read_recipe_without_portionen_is_unchanged():
+    body = _rezept_mit(
+        instructions=["A"],
+        servings=3,
+        ingredients=[_zutat("1.005"), _zutat("300", "stueck", "Eier")],
+    )
+    erwartet = {
+        "ok": True,
+        "titel": "T",
+        "portionen": 3,
+        "minuten": 2,
+        "zutaten": ["1.005 Gramm X", "300 Eier"],
+        "schritte": ["A"],
+    }
+    assert json.dumps(await _lesen(body)) == json.dumps(erwartet)
+    transport, _ = _antwort(200, body)
+    args = {"recipe_id": "abc", "portionen": None}
+    e = await recipes.handle_read_recipe(args, transport=transport)
+    assert json.dumps(e) == json.dumps(erwartet)
+
+
+def test_read_recipe_schema_has_optional_portionen():
+    schema = next(s for s in ALL_TOOL_SCHEMAS if s["name"] == "read_recipe")["parameters"]
+    feld = schema["properties"]["portionen"]
+    assert (feld["type"], feld["minimum"], feld["maximum"]) == ("integer", 1, 100)
+    assert "portionen" not in schema["required"]
