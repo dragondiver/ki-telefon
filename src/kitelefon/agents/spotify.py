@@ -423,8 +423,14 @@ def _passt_zum_wunsch(query: str, *kandidaten: str) -> bool:
         gefunden |= _woerter(k)
     if gesucht & gefunden:
         return True
-    # Also without additions: "Die Da!?! - Remastered" has no word that counts.
-    return any(_kuerzel_im_wunsch(query, f) for k in kandidaten for f in (k, _ohne_zusatz(k)))
+    if any(_kuerzel_im_wunsch(query, k) for k in kandidaten):
+        return True
+    # "Die Da!?! - Remastered" has no word that counts. Without its addition it must be the
+    # whole wish: "Go - Original Mix" is not "Go West".
+    wunsch = "".join(_WORT.findall(query)).lower()
+    return bool(wunsch) and any(
+        "".join(_WORT.findall(_ohne_zusatz(k))).lower() == wunsch for k in kandidaten
+    )
 
 
 def _kuerzel_im_wunsch(query: str, kandidat: str) -> bool:
