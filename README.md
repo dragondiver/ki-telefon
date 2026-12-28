@@ -820,8 +820,8 @@ over them in the first test:
 ## References
 
 - Make magazine "KI-Telefon", issue 2/26, Dirk Wahl
-- Reference fork, local: `~/Development/refs/KITELEFON/KI-Telefon/`
-- Architecture details, hardware pin assignment, OpenAI GA event names: `CLAUDE.md`
+- Reference fork, local: `~/Development/_archiv/refs/KITELEFON/KI-Telefon/`
+- Hardware pin assignment: `docs/verkabelung.md` (German); Realtime session and event names: `src/kitelefon/realtime.py`
 
 ## Glossary of German terms in the code
 
