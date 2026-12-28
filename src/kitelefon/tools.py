@@ -369,6 +369,17 @@ READ_RECIPE_TOOL_SCHEMA: dict[str, Any] = {
                 "type": "string",
                 "description": "Die 'id' des Rezepts aus einem Suchergebnis.",
             },
+            "portionen": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100,
+                "description": (
+                    "Nur setzen, wenn der Anrufer eine Zahl an Portionen oder "
+                    "Personen nennt oder am Küchen-Display eine gewählt ist. "
+                    "Dann kommen die 'zutaten' schon umgerechnet zurück, "
+                    "rechne nicht selbst. Sonst weglassen."
+                ),
+            },
         },
         "required": ["recipe_id"],
     },

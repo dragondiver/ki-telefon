@@ -24,8 +24,10 @@ nicht gegenseitig den Entwurf überschreiben.
 from __future__ import annotations
 
 import logging
+import math
 import os
 from dataclasses import dataclass
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated, Literal
 from urllib.parse import quote
 
@@ -668,6 +670,57 @@ def _naehrwerte(daten: dict) -> dict:
     return ergebnis
 
 
+# Scaling for other servings, same arithmetic and rounding as the kitchen
+# display (mise-en-place: src/lib/kd-servings.ts and format-amount.ts), so both
+# name the same amounts.
+_UNSCALED_UNITS = {"prise"}
+_HINT_STEPS = (
+    "Die Zutatenmengen sind umgerechnet. Mengen, die im Text der Schritte stehen, "
+    "sind nicht umgerechnet und gelten für 'rezept_portionen' Portionen."
+)
+_HINT_NO_BASE = (
+    "Nicht umgerechnet: Das Rezept nennt keine brauchbare Portionenzahl. "
+    "Die Mengen sind die aus dem Rezept, nicht für die gewünschten Portionen."
+)
+_HINT_BAD_REQUEST = (
+    f"Nicht umgerechnet: 'portionen' muss eine ganze Zahl von 1 bis {MAX_SERVINGS} sein. "
+    "Die Mengen sind die aus dem Rezept."
+)
+
+
+def _requested_servings(raw) -> int | None:
+    """Whole number from 1 to MAX_SERVINGS; anything else is None."""
+    if isinstance(raw, str) and raw.strip().isdecimal() and len(raw.strip()) <= 3:
+        raw = int(raw)
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    if not 1 <= raw <= MAX_SERVINGS or raw != int(raw):
+        return None
+    return int(raw)
+
+
+def _base_servings(raw) -> float | None:
+    """The servings the recipe is written for; None if missing, 0 or unreadable."""
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    return raw if math.isfinite(raw) and raw > 0 else None
+
+
+def _scaled_amount(amount, unit, base: float, servings: int):
+    """Amount for `servings`; unreadable amounts are returned unchanged."""
+    try:
+        value = float(amount)
+    except (TypeError, ValueError):
+        return amount
+    if not math.isfinite(value):
+        return amount
+    if str(unit or "").strip().lower() not in _UNSCALED_UNITS:
+        value = value * servings / base
+    # repr() plus half-up is what toLocaleString does; round() would turn
+    # 1.005 into 1.0 where the display shows 1,01.
+    return float(Decimal(repr(value)).quantize(Decimal("0.01"), ROUND_HALF_UP))
+
+
 async def handle_read_recipe(args: dict, transport=None) -> dict:
     recipe_id = str(args.get("recipe_id") or "").strip()
     if not recipe_id or "/" in recipe_id or ".." in recipe_id:
@@ -677,6 +730,10 @@ async def handle_read_recipe(args: dict, transport=None) -> dict:
     )
     if fehler:
         return fehler
+    requested = args.get("portionen")
+    servings = _requested_servings(requested)
+    base = _base_servings(daten.get("servings"))
+    scale = servings is not None and base is not None
     zutaten = []
     for z in daten.get("ingredients") or []:
         # Prisma-Form: {amount, unit, ingredient: {name, ...}}; amount ist ein
@@ -687,7 +744,10 @@ async def handle_read_recipe(args: dict, transport=None) -> dict:
         name = zutat.get("name") if isinstance(zutat, dict) else None
         if not name:
             continue
-        zutaten.append(_menge_text(z.get("amount"), z.get("unit"), name))
+        amount, unit = z.get("amount"), z.get("unit")
+        if scale:
+            amount = _scaled_amount(amount, unit, base, servings)
+        zutaten.append(_menge_text(amount, unit, name))
     minuten = [daten.get("prepTime"), daten.get("cookTime")]
     reiter, schritte = _reiter_und_schritte(daten)
     antwort = {
@@ -706,4 +766,11 @@ async def handle_read_recipe(args: dict, transport=None) -> dict:
     naehrwerte = _naehrwerte(daten)
     if naehrwerte:
         antwort["naehrwerte_pro_portion"] = naehrwerte
+    if scale:
+        antwort["portionen"] = servings
+        antwort["rezept_portionen"] = daten.get("servings")
+        if servings != base:
+            antwort["hinweis"] = _HINT_STEPS
+    elif requested is not None:
+        antwort["hinweis"] = _HINT_BAD_REQUEST if servings is None else _HINT_NO_BASE
     return antwort
