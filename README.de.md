@@ -105,6 +105,13 @@ algorithmische Listen (Daylist, Discover Weekly, Release Radar) sind seit
 Nov 2024 für Drittanbieter-Apps gar nicht mehr erreichbar — `spotify_play`
 sagt das direkt, statt zu suchen (telefon-ai#66).
 
+Bei Stimmung, Genre oder Thema („Musik, die zu Clint Eastwood passt“) nimmt das
+Modell `kind=mix` und nennt selbst etwa zwölf Titel. Der Handler sucht sie,
+behält nur Treffer, bei denen Titel und Künstler passen, und startet sie mit
+einem einzigen Play-Aufruf. Es wird keine Playlist angelegt und nichts in der
+Bibliothek gespeichert. Er nimmt höchstens 15 Titel und sucht höchstens
+8 Sekunden. Die Antwort nennt die weggelassenen Titel.
+
 #### Token erneuern (abgelaufen)
 
 Erkennbar im Journal an `Spotify-Token-Refresh für 'konto2' fehlgeschlagen

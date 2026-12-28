@@ -352,6 +352,50 @@ def _kuerzel_im_wunsch(query: str, kandidat: str) -> bool:
 # Wie viele Treffer die Titelsuche holt, um daraus den passenden zu waehlen.
 TRACK_KANDIDATEN = 10
 
+# kind='mix' (#116): so viele Titel hoechstens, so viele Suchen gleichzeitig und
+# so lange darf die ganze Suchphase dauern. Am Telefon wartet jemand, und in
+# Elektras Fernaufruf muessen auch Play und _verify_playback noch passen.
+MIX_MAX_TITEL = 15
+MIX_PARALLEL = 4
+MIX_SUCHFRIST_S = 8.0
+
+# Artikel und Bindewoerter belegen keinen Treffer: ohne diesen Filter ginge
+# "The Beatles" als "The Rolling Stones" durch.
+_FUELLWOERTER = frozenset(
+    {"the", "and", "der", "die", "das", "und", "les", "los", "las", "for", "with", "von", "from"}
+)
+
+
+def _ohne_fuellwoerter(text: str) -> str:
+    """Text ohne Fuellwoerter. Unveraendert, wenn sonst nichts bliebe ("The The")."""
+    rest = [w for w in _WORT.findall(text) if w.lower() not in _FUELLWOERTER]
+    return " ".join(rest) if rest else text
+
+
+def _passender_treffer(titel: str, kuenstler: str, items: list[dict]) -> dict | None:
+    """Der Kandidat, dessen Name zum Titel UND ein Kuenstler zum Kuenstler passt.
+
+    Unter diesen der mit den meisten Titelwoertern aus dem Wunsch, bei
+    Gleichstand gilt Spotifys Reihenfolge. None, wenn keiner beides erfuellt.
+    """
+    gesucht_titel = _ohne_fuellwoerter(titel)
+    gesucht_kuenstler = _ohne_fuellwoerter(kuenstler)
+    bester: dict | None = None
+    beste_punkte = -1
+    for t in items:
+        name = t.get("name", "")
+        namen = [a.get("name", "") for a in t.get("artists", [])]
+        # Treffer wie den Wunsch filtern, damit Kuerzel weiter als Ganzes
+        # verglichen werden.
+        if not _passt_zum_wunsch(gesucht_titel, _ohne_fuellwoerter(name)):
+            continue
+        if not _passt_zum_wunsch(gesucht_kuenstler, *map(_ohne_fuellwoerter, namen)):
+            continue
+        punkte = len(_woerter(gesucht_titel) & _woerter(name))
+        if punkte > beste_punkte:
+            bester, beste_punkte = t, punkte
+    return bester
+
 
 def _beste_wahl(query: str, items: list[dict]) -> dict:
     """Aus Spotifys Trefferliste den Titel waehlen, der zum Wunsch passt.
@@ -636,8 +680,8 @@ class SpotifyAccount:
         log.info("[%s] playing %s on %s", self.account, uris, device_name)
         return True
 
-    async def find_track(self, client: httpx.AsyncClient, query: str) -> dict | None:
-        """Einzelnen Titel suchen. Gibt uri, name, artists und vorlesbare Bezeichnung zurück."""
+    async def search_tracks(self, client: httpx.AsyncClient, query: str) -> list[dict]:
+        """Spotifys Kandidaten zu einer Titelsuche, in Spotifys Reihenfolge."""
         r = await client.get(
             f"{API}/search",
             headers=await self._headers(client),
@@ -645,7 +689,11 @@ class SpotifyAccount:
             timeout=15,
         )
         r.raise_for_status()
-        items = r.json().get("tracks", {}).get("items", [])
+        return r.json().get("tracks", {}).get("items", [])
+
+    async def find_track(self, client: httpx.AsyncClient, query: str) -> dict | None:
+        """Einzelnen Titel suchen. Gibt uri, name, artists und vorlesbare Bezeichnung zurück."""
+        items = await self.search_tracks(client, query)
         if not items:
             return None
         t = _beste_wahl(query, items)
@@ -936,6 +984,181 @@ async def _play_track(query: str, wer: str, geraet: str = STANDARD_GERAET) -> di
     return {"ok": False, "ack": "Kein Konto eingerichtet."}
 
 
+def _mix_wuensche(roh: object) -> tuple[list[tuple[str, str]], list[str]]:
+    """Die `titel`-Liste des Modells als (Titel, Kuenstler), dazu die kaputten Eintraege."""
+    if not isinstance(roh, list):
+        if roh is not None:
+            log.warning("mix: 'titel' ist keine Liste: %.80r", roh)
+        return [], []
+    wuensche: list[tuple[str, str]] = []
+    kaputt: list[str] = []
+    for eintrag in roh:
+        werte = []
+        if isinstance(eintrag, dict):
+            for feld in ("titel", "kuenstler"):
+                wert = eintrag.get(feld)
+                if isinstance(wert, str):
+                    werte.append(_ohne_geraetenamen(wert))
+        if len(werte) == 2 and all(werte):
+            wuensche.append((werte[0], werte[1]))
+        else:
+            log.warning("mix: unbrauchbarer Eintrag übersprungen: %.80r", eintrag)
+            kaputt.append(f"unbrauchbarer Eintrag: {eintrag!r}"[:80])
+    if len(wuensche) > MIX_MAX_TITEL:
+        log.warning(
+            "mix: %d Titel, gekürzt auf %d, weggelassen: %s",
+            len(wuensche),
+            MIX_MAX_TITEL,
+            wuensche[MIX_MAX_TITEL:],
+        )
+    return wuensche[:MIX_MAX_TITEL], kaputt
+
+
+async def _suche_mix(
+    client: httpx.AsyncClient, acct: SpotifyAccount, wuensche: list[tuple[str, str]]
+) -> tuple[list[dict | None], int, list[str]]:
+    """Alle Wuensche suchen, hoechstens MIX_PARALLEL zugleich, in MIX_SUCHFRIST_S.
+
+    Gibt je Wunsch Treffer oder None zurueck (gleiche Reihenfolge), die Zahl der
+    von Spotify beantworteten Suchen und die Fehler. Nach einem HTTP 429 beginnt
+    keine weitere Suche; es wird weder gewartet noch wiederholt.
+    """
+    treffer: list[dict | None] = [None] * len(wuensche)
+    fehler: list[str] = []
+    beantwortet = 0
+    gebremst = False
+    plaetze = asyncio.Semaphore(MIX_PARALLEL)
+
+    async def suche(i: int, titel: str, kuenstler: str) -> None:
+        nonlocal beantwortet, gebremst
+        async with plaetze:
+            if gebremst:
+                log.info("mix: '%s' von %s nicht mehr gesucht (429)", titel, kuenstler)
+                return
+            try:
+                items = await acct.search_tracks(client, f"{titel} {kuenstler}")
+                treffer[i] = _passender_treffer(titel, kuenstler, items)
+            except (httpx.HTTPError, SpotifyAuthError, ValueError) as exc:
+                if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429:
+                    gebremst = True
+                    log.warning(
+                        "mix: Spotify bremst (429, Retry-After %s), keine weiteren Suchen",
+                        exc.response.headers.get("retry-after"),
+                    )
+                log.warning("mix: Suche nach '%s' von %s: %s", titel, kuenstler, exc)
+                fehler.append(str(exc))
+                return
+            beantwortet += 1
+            if treffer[i] is None:
+                log.info("mix: '%s' von %s: kein passender Treffer", titel, kuenstler)
+
+    aufgaben = [asyncio.create_task(suche(i, t, k)) for i, (t, k) in enumerate(wuensche)]
+    try:
+        fertig, offen = await asyncio.wait(aufgaben, timeout=MIX_SUCHFRIST_S)
+    finally:
+        for aufgabe in aufgaben:
+            aufgabe.cancel()
+    if offen:
+        log.warning("mix: Suchfrist von %.1f s um, %d Suchen offen", MIX_SUCHFRIST_S, len(offen))
+        await asyncio.wait(offen)
+    for aufgabe in fertig:
+        aufgabe.result()  # ein Programmierfehler darf nicht verschwinden
+    return treffer, beantwortet, fehler
+
+
+async def _play_mix(thema: str, roh: object, wer: str, geraet: str = STANDARD_GERAET) -> dict:
+    """Die Titel des Modells suchen und alle Treffer mit einem Play starten.
+
+    Es wird keine Playlist angelegt und nichts in der Bibliothek gespeichert (#116).
+    """
+    wuensche, kaputt = _mix_wuensche(roh)
+    if not wuensche:
+        return {
+            "ok": False,
+            "ack": (
+                "Für einen Mix fehlen die Titel. Ruf spotify_play noch einmal mit kind='mix' "
+                "auf und gib im Feld 'titel' etwa zwölf Einträge mit 'titel' und 'kuenstler' mit."
+            ),
+        }
+    matched = _match_account_name(wer)
+    candidates = [matched] if matched else KNOWN_ACCOUNTS
+    abgemeldet: list[str] = []
+    async with httpx.AsyncClient() as client:
+        for name in candidates:
+            try:
+                acct = _get_account(name)
+            except FileNotFoundError:
+                continue
+            try:
+                # Ein Token-Refresh vor den parallelen Suchen: PKCE rotiert das
+                # Refresh-Token, vier Refreshes zugleich kaemen sich ins Gehege.
+                await acct._access(client)
+            except SpotifyAuthError as exc:
+                if not matched:
+                    abgemeldet.append(name)
+                    continue
+                return {"ok": False, "ack": exc.ack, "error": str(exc)}
+            except httpx.HTTPError as exc:
+                return {"ok": False, "ack": "Spotify antwortet gerade nicht.", "error": str(exc)}
+
+            treffer, beantwortet, fehler = await _suche_mix(client, acct, wuensche)
+            gefunden: dict[str, dict] = {}
+            nicht_gefunden: list[str] = []
+            for (titel, kuenstler), t in zip(wuensche, treffer, strict=True):
+                if t is None:
+                    nicht_gefunden.append(f"'{titel}' von {kuenstler}")
+                elif t["uri"] in gefunden:
+                    log.info("mix: '%s' von %s doppelt, nur einmal gespielt", titel, kuenstler)
+                else:
+                    gefunden[t["uri"]] = t
+            nicht_gefunden += kaputt
+            if nicht_gefunden:
+                log.info("mix '%s': nicht dabei: %s", thema, "; ".join(nicht_gefunden))
+            if not gefunden:
+                if not beantwortet:
+                    return {
+                        "ok": False,
+                        "ack": "Spotify antwortet gerade nicht.",
+                        "error": fehler[0] if fehler else "Suchfrist überschritten",
+                    }
+                zu = f" zu '{thema}'" if thema else ""
+                antwort = _nichts_gefunden(f"Ich finde keinen der Titel für den Mix{zu}.")
+                return {**antwort, "nicht_gefunden": nicht_gefunden}
+            try:
+                ok = await acct.play_uris(client, list(gefunden), device_name=GERAETE[geraet])
+            except SpotifyAuthError as exc:
+                return {"ok": False, "ack": exc.ack, "error": str(exc)}
+            except SpotifyPlayRejected as exc:
+                return {"ok": False, "ack": exc.ack, "error": str(exc)}
+            except httpx.HTTPError as exc:
+                return {"ok": False, "ack": "Spotify antwortet gerade nicht.", "error": str(exc)}
+            if not ok:
+                return _nicht_erreichbar(geraet, name)
+            erste = [
+                f"'{t['name']}' von {', '.join(a['name'] for a in t.get('artists', []))}"
+                for t in list(gefunden.values())[:3]
+            ]
+            zum_thema = f" zum Thema '{thema}'" if thema else ""
+            return {
+                "ok": True,
+                "ack": (
+                    f"Ich spiele einen Mix{zum_thema} {_auf_dem(geraet)}, {len(gefunden)} Titel, "
+                    f"zuerst {', '.join(erste)}."
+                ),
+                "nicht_gefunden": nicht_gefunden,
+            }
+    if abgemeldet:
+        wessen = " und ".join(n.capitalize() for n in abgemeldet)
+        return {
+            "ok": False,
+            "ack": (
+                f"Die Spotify-Anmeldung für {wessen} ist abgelaufen und muss am "
+                f"Rechner neu eingerichtet werden."
+            ),
+        }
+    return {"ok": False, "ack": "Kein Konto eingerichtet."}
+
+
 async def handle_spotify_play(args: dict) -> dict:
     """Realtime-Tool-Handler. Gibt {ok, ack} zurück (ack = vorlesbarer Text)."""
     roh = (args.get("playlist") or args.get("query") or "").strip()
@@ -953,6 +1176,10 @@ async def handle_spotify_play(args: dict) -> dict:
     # "auf dem Evoke Play" ist der Lautsprecher, nicht der Name (telefon-ai#65).
     # Das Gerät kommt ausschließlich aus `geraet`, nie aus dem Suchbegriff.
     wanted = _ohne_geraetenamen(roh)
+    # Beim Mix ist `playlist` nur das Thema fuer die Ansage. Gesucht wird es nie,
+    # darum gilt die Daylist-Absage unten dafuer nicht.
+    if kind == "mix":
+        return await _play_mix(wanted, args.get("titel"), wer, geraet)
     if not wanted:
         return {
             "ok": False,
