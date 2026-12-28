@@ -93,8 +93,8 @@ SPOTIFY_PLAY_TOOL_SCHEMA: dict[str, Any] = {
     "type": "function",
     "name": "spotify_play",
     "description": (
-        "Startet Musik per Spotify Connect auf dem Evoke Play (Vorgabe) "
-        "oder auf der Anlage. Vier Arten: "
+        "Startet Musik per Spotify Connect auf dem Evoke Play (Vorgabe), "
+        "auf der Anlage oder auf dem Mac. Vier Arten: "
         "kind='track' für ein bestimmtes Stück ('spiel Bohemian Rhapsody'), "
         "kind='artist' für einen Künstler ('spiel was von Queen') — dann "
         "laufen dessen Top-Tracks, kind='playlist' für eine der eigenen "
@@ -110,8 +110,9 @@ SPOTIFY_PLAY_TOOL_SCHEMA: dict[str, Any] = {
         "Wenn aus dem Gespräch klar ist, wer anruft (Begrüßung oder "
         "Selbstnennung), Vornamen in 'wer' mitgeben für die Kontowahl. "
         "Sonst 'wer' weglassen. Der Lautsprecher ('auf dem Evoke', 'auf der "
-        "Anlage') ist NIE Teil des Playlist-, Titel- oder Künstlernamens — "
-        "er gehört ausschließlich ins Feld 'geraet'."
+        "Anlage', 'auf dem Mac') ist NIE Teil des Playlist-, Titel- oder "
+        "Künstlernamens — er gehört ausschließlich ins Feld 'geraet'. 'Mac' "
+        "in einem Namen ('Fleetwood Mac', 'Mac Miller') bleibt Teil des Namens."
     ),
     "parameters": {
         "type": "object",
@@ -156,11 +157,14 @@ SPOTIFY_PLAY_TOOL_SCHEMA: dict[str, Any] = {
             },
             "geraet": {
                 "type": "string",
-                "enum": ["evoke", "anlage"],
+                "enum": ["evoke", "anlage", "mac"],
                 "description": (
                     "Lautsprecher. NUR 'anlage', wenn der Anrufer die Anlage "
                     "ausdrücklich nennt ('auf der Anlage', '… auf Spotify, "
-                    "Anlage'). Sonst weglassen — dann spielt der Evoke Play."
+                    "Anlage'). NUR 'mac', wenn er den Mac ausdrücklich nennt "
+                    "('auf dem Mac', 'auf meinem Rechner', 'auf meinem "
+                    "Computer', 'auf meinem MacBook'). Sonst weglassen — dann "
+                    "spielt der Evoke Play."
                 ),
             },
         },

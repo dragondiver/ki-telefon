@@ -304,9 +304,12 @@ SPOTIFY_SUFFIX = """## Musik (spotify_play / spotify_pause)
 - Hat der Anrufer einen Namen genannt (Titel, Künstler, Liste) und
   spotify_play findet nichts, sag ihm, was du verstanden hast, und frag
   einmal nach. Spiel dann nichts anderes und sag keinen Erfolg an.
-- Zwei Lautsprecher: der Evoke (Vorgabe) und die Anlage. Nennt der Anrufer
-  die Anlage ('auf der Anlage', '… auf Spotify, Anlage'), gib geraet='anlage'
-  mit; sonst 'geraet' weglassen. Der Lautsprecher gehört nie in 'playlist'.
+- Drei Lautsprecher: der Evoke (Vorgabe), die Anlage und der Mac. Nennt der
+  Anrufer die Anlage ('auf der Anlage', '… auf Spotify, Anlage'), gib
+  geraet='anlage' mit. Nennt er den Mac ('auf dem Mac', 'auf meinem Rechner',
+  'auf meinem Computer', 'auf meinem MacBook'), gib geraet='mac' mit. Sonst
+  'geraet' weglassen. Der Lautsprecher gehört nie in 'playlist'. 'Mac' in
+  einem Namen ('Fleetwood Mac', 'Mac Miller') ist kein Lautsprecher.
 - Will der Anrufer erkennbar die Musik anhalten, ruf spotify_pause auf:
   'Musik aus', 'stopp die Musik', 'mach die Musik aus', oder 'Pause', wenn
   Musik läuft oder er sich gerade Musik gewünscht hat. Dass die Musik aus ist,

@@ -128,11 +128,22 @@ On the Mac as development machine: space bar = handset up/down,
 
 ### Spotify (two-account cascade)
 
-The phone controls the **Pure Evoke Play** (default) or the **sound system**
-through Spotify Connect. The device comes as the parameter `geraet`
-(`evoke` | `anlage`), and the account follows the person (telefon-ai#60).
-The Connect name of each device is set in `SPOTIFY_DEVICE_NAME` and
-`SPOTIFY_DEVICE_NAME_ANLAGE`. With Spotify Duo (two accounts), the phone does
+The phone controls the **Pure Evoke Play** (default), the **sound system** or
+the **Mac** through Spotify Connect. The device comes as the parameter `geraet`
+(`evoke` | `anlage` | `mac`), and the account follows the person (telefon-ai#60).
+The Connect name of each device is set in `SPOTIFY_DEVICE_NAME`,
+`SPOTIFY_DEVICE_NAME_ANLAGE` and `SPOTIFY_DEVICE_NAME_MAC`.
+
+The phone uses the Mac only when the caller names it ("on the Mac", "on my computer").
+Without `SPOTIFY_DEVICE_NAME_MAC`, the phone takes the only device of type
+Computer. If there are several (for example a web player), it says their names
+and plays nothing. The Mac is in the device list only while its Spotify app is
+open. If it is missing, the phone says so. Without
+`SPOTIFY_DEVICE_NAME_MAC`, an open web player counts as the Mac while the Mac
+app is closed. Setting the name prevents this. The phone does not open the app
+and does not wake the Mac.
+
+With Spotify Duo (two accounts), the phone does
 **not** recognize the caller by voice. A cascade decides who is calling:
 
 1. When the handset goes up: "Who is there?" The name is used for the whole conversation.
@@ -874,7 +885,7 @@ comments. The third column names one file where you find the term.
 | `schnappschuss` | snapshot: the saved context for an offline start of the language course | `src/kitelefon/sprachkurs_call.py` |
 | `begruessen` | greet: start the opening line of the character | `src/kitelefon/realtime.py` |
 | `ansagen` | announcements: short prerecorded sounds (`.pcm`) | `src/kitelefon/ansagen.py` |
-| `geraet` | device: the Spotify speaker, `evoke` or `anlage` (sound system) | `src/kitelefon/agents/spotify.py` |
+| `geraet` | device: the Spotify speaker, `evoke`, `anlage` (sound system) or `mac` | `src/kitelefon/agents/spotify.py` |
 | `wohnort` | place of residence, used for "weather here" | `src/kitelefon/config.py` |
 | `personen` | people: the short names of the household members who may get mail | `src/kitelefon/personen.py` |
 | `lernende` | learner: the person who takes the French course | `src/kitelefon/config.py` |
