@@ -306,6 +306,9 @@ def _aenderungs_prompt(recipe: Recipe, change: str) -> str:
         "Gib das vollständige geänderte Rezept zurück, nicht nur die Änderung. "
         "Behalte alles bei, was der Änderungswunsch nicht betrifft — "
         "insbesondere den Titel, sofern die Änderung ihn nicht unpassend macht. "
+        "Zutaten und Schritte, die der Wunsch nicht betrifft, übernimmst du "
+        "wortgleich und in derselben Reihenfolge, auch wenn es mehr als 10 "
+        "Schritte sind oder ein Schritt lang ist. "
         "Soll die Beschreibung oder eine Zeitangabe entfallen, setze das Feld "
         "ausdrücklich auf null. Sollen alle Stichworte weg, gib tags als leere Liste an."
     )

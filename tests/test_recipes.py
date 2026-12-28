@@ -1469,6 +1469,22 @@ async def test_recipe_deleted_in_the_app_is_not_created_again(monkeypatch, get_s
     [
         {"title": "x" * 201},
         {"instructions": []},
+        {"description": "x" * (recipes.MAX_DESCRIPTION_LENGTH + 1)},
+        {"instructions": ["x" * (recipes.MAX_STEP_LENGTH + 1)]},
+        {"instructions": ["Rühren"] * (recipes.MAX_STEPS + 1)},
+        {"tags": [{"tag": {"name": "x" * (recipes.MAX_TAG_LENGTH + 1)}}]},
+        {
+            "ingredients": [
+                {
+                    "amount": "1",
+                    "unit": "g",
+                    "ingredient": {
+                        "name": "x" * (recipes.MAX_INGREDIENT_NAME_LENGTH + 1),
+                        "category": "Sonstiges",
+                    },
+                }
+            ]
+        },
     ],
 )
 async def test_recipe_that_would_lose_something_is_left_to_the_app(monkeypatch, felder):
@@ -1617,3 +1633,21 @@ async def test_read_recipe_scales_tab_ingredients_like_the_flat_list():
 def test_read_recipe_description_names_tab_ingredients():
     beschreibung = next(s for s in ALL_TOOL_SCHEMAS if s["name"] == "read_recipe")["description"]
     assert "Jeder Reiter hat auch eigene 'zutaten'" in beschreibung
+
+
+def test_change_prompt_asks_to_keep_untouched_ingredients_and_steps_verbatim():
+    prompt = recipes._aenderungs_prompt(_voll(), "nenn es anders")
+    assert "wortgleich und in derselben Reihenfolge" in prompt
+    assert "mehr als 10 Schritte" in prompt
+
+
+@pytest.mark.asyncio
+async def test_removing_one_of_two_equal_ingredients_is_a_change(monkeypatch):
+    zutat = {"amount": "1", "unit": "g", "ingredient": {"name": "Salz", "category": "Sonstiges"}}
+    _modell(monkeypatch, ingredients=lambda z: z[:1])
+    anfragen, transport = _app(get_body=_in_der_app_geaendert(ingredients=[zutat, zutat]))
+
+    await _aendern(transport)
+
+    assert [r.method for r in anfragen] == ["GET", "PUT"]
+    assert len(json.loads(anfragen[1].content)["ingredients"]) == 1
