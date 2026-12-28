@@ -15,13 +15,58 @@ vorschlagen, Aufgaben für später notieren.
 Inspiriert vom Make-Magazin-Projekt „KI-Telefon" (Ausgabe 2/26), aber
 eigenständig implementiert und auf einen agentischen Pfad ausgebaut.
 
-Eine Einschränkung vorab: Der Französischkurs (Rolle 3) kommt aus dem Paket
-`sprachkurs` in einem privaten Repository. Es ist optional. Ohne das Paket
-funktionieren Installation und Tests, nur Camille auf der Ziffer 3 fehlt; dann
-verhält sich die 3 wie eine Ziffer ohne Figur, und der Start schreibt eine
-Warnung ins Log. Das Paket liegt in der Dependency-Group `sprachkurs`. Mit
-Lesezugriff: `uv sync --extra dev --group sprachkurs`. Ein späteres `uv sync`
-ohne die Gruppe entfernt es wieder. `uv run` entfernt es nicht.
+## Für Leser außerhalb dieses Haushalts
+
+Das Projekt ist für einen einzelnen Haushalt gebaut. Einige Teile brauchen andere
+Systeme des Autors. Diese Liste sagt, was ohne sie läuft und was nicht.
+
+Sprache: Prompts, Stimmen und Transkription sind standardmäßig Deutsch. Rolle 8
+spricht Englisch, Rolle 3 Französisch, alle anderen Deutsch. Die Transkription ist
+für jede Rolle außer 3 und 8 fest auf Deutsch gestellt
+(`transkriptions_einstellung` in `src/kitelefon/realtime.py`).
+Die Dateien in `docs/` und die Bezeichner in `src/` sind Deutsch. Bestehende
+Kommentare in `src/` sind Deutsch, neue sind Englisch. Die bestehenden deutschen
+Texte werden nicht übersetzt.
+
+Was ohne ein anderes System des Autors läuft:
+
+- Der Kern des Gesprächs: Hörer, Wählscheibe, OpenAI Realtime API, Rollen 1, 2 und
+  4 bis 9. Du brauchst Python 3.11 oder neuer und einen `OPENAI_API_KEY`. Auf dem Mac
+  ist die Leertaste der Hörer, die Tasten 1 bis 9 sind die Wählscheibe. Ein Pi oder
+  andere Hardware ist nicht nötig.
+- Wetter (`get_weather`, Open-Meteo, ohne Schlüssel). Für Rezepte, Websuche und das
+  Gedächtnis der Figuren brauchst du einen `ANTHROPIC_API_KEY`.
+- Spotify mit eigener Spotify-App und eigenem Connect-Lautsprecher (`SPOTIFY_*`).
+- Der Werkzeug-Dienst (`KITELEFON_WERKZEUG_PORT`). Er gehört zu diesem Repository.
+- Delegierte Aufgaben. Sie landen in der lokalen Datei `tasks.db`, wenn
+  `KITELEFON_TASKS_DATABASE_URL` leer ist. Nichts in diesem Repository arbeitet sie ab
+  (siehe „Delegation“ unten).
+
+Was nicht läuft oder ein anderes Repository braucht:
+
+- `sprachkurs` (privates Repository, Französischkurs, Rolle 3). Es ist optional. Ohne
+  das Paket funktionieren Installation und Tests, nur Camille auf der Ziffer 3 fehlt.
+  Die 3 verhält sich dann wie eine Ziffer ohne Figur. Das Telefon schreibt bei jedem
+  Start eine Warnung ins Log. Das Paket liegt in der Dependency-Group `sprachkurs`,
+  nicht in den normalen Abhängigkeiten, und zeigt auf einen festen Commit im privaten
+  Repository. Mit Lesezugriff installierst du es mit
+  `uv sync --extra dev --group sprachkurs`. Vorsicht: Ein späteres `uv sync` ohne
+  `--group sprachkurs` entfernt das Paket wieder. `uv run` entfernt es nicht. Tests, die
+  das Paket brauchen, werden übersprungen, wenn es fehlt.
+- `rundfunk` (privates Repository): das Sprachgerät „Elektra“ und seine Bridge. Es ist
+  nur für das Freisprechen nötig (`freisprechen`). Sind
+  `KITELEFON_RUNDFUNK_VERLEIH_URL` und `KITELEFON_RUNDFUNK_AGENT_TOKEN` leer, ist das
+  Freisprechen aus. Die Werkzeuge antworten dann „nicht eingerichtet“. Der Code, der
+  mit der Bridge spricht, steht in `src/kitelefon/netz_audio.py`.
+- `heim-agent` (öffentliches Repository): Er arbeitet die Aufgaben-Queue ab und schickt
+  Ergebnisse per Mail oder als Rückruf (`rueckruf`) zurück. Ohne ihn bleiben Aufgaben in
+  `tasks.db`, und es kommt keine Mail und kein Rückruf. Rückrufe sind standardmäßig aus
+  (`KITELEFON_CALLBACK_PORT=0`).
+- `mise-en-place` (öffentliches Repository): Einkaufsliste und Kochbuch. Es ist
+  optional. Du brauchst eine eigene Instanz (`KITELEFON_MISE_EN_PLACE_URL` und
+  `KITELEFON_MISE_EN_PLACE_SECRET`).
+- Home Assistant (Anrufzähler, `HA_URL` und `HA_TOKEN`) ist optional. Fehlen die Werte,
+  zählt das Telefon die Anrufe, meldet sie aber nicht.
 
 ```
 ┌──────────────┐    PCM16 24kHz    ┌─────────────────────────┐
@@ -181,8 +226,12 @@ und das Modell soll sie noch einmal aufgeben.
 
 Das Programm, das die Queue abarbeitet, ist bewusst kein Teil dieses Repos. Es
 ist `heim-agent`, ein eigenes Repo, und läuft auf dem Rechner `raspi-agent`. Der
-Vertrag dazwischen ist die Tabelle `tasks` in Postgres. Aufgaben, die nur in
-`tasks.db` stehen, sieht `heim-agent` nicht. Details:
+Vertrag dazwischen ist die Tabelle `tasks` in Postgres. Die Spalte `konsument` sagt,
+wer eine Aufgabe übernimmt. Aufgaben mit `konsument = 'sprachkurs'` (die Auswertung
+nach einer Französisch-Sitzung) übernimmt `sprachkurs-mcp`, ein Dienst aus dem
+privaten Repository `sprachkurs`. Alle anderen übernimmt `heim-agent`. Er stellt auch
+die Ergebnisse von beiden zu. Aufgaben, die nur in `tasks.db` stehen, sieht keiner der
+beiden. Details:
 `docs/superpowers/specs/2026-08-09-delegations-schnittstelle-design.md`.
 
 Mails gehen nur an die Namen aus `KITELEFON_PERSONEN` und an Adressen aus

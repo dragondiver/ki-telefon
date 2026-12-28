@@ -26,8 +26,9 @@ Language: the prompts, the voices and the speech transcription are German by def
 Role 8 speaks English and role 3 speaks French. All other roles speak German.
 The transcription is set to German for every role except 3 and 8
 (`transkriptions_einstellung` in `src/kitelefon/realtime.py`).
-The files in `docs/`, the comments and the identifiers in `src/` are in German.
-They are not translated. A glossary of the German terms is at the end of this file.
+The files in `docs/` and the identifiers in `src/` are in German. Existing comments
+in `src/` are in German, new ones are in English. The existing German texts are not
+translated. A glossary of the German terms is at the end of this file.
 
 What runs without any other system of the author:
 
@@ -227,7 +228,10 @@ that it rejects is not stored, and the model is asked to give it again.
 The program that works through the queue is deliberately not part of this
 repository. It is `heim-agent`, a separate repository, and it runs on the host
 `raspi-agent`. The contract between the two is the table `tasks` in Postgres.
-`heim-agent` does not see tasks that are only in `tasks.db`. Details:
+The column `konsument` says who takes a task. Tasks with `konsument = 'sprachkurs'`
+(the evaluation after a French session) go to `sprachkurs-mcp`, a service from the
+private repository `sprachkurs`. `heim-agent` takes all others. It also delivers the
+results of both. Neither of them sees tasks that are only in `tasks.db`. Details:
 `docs/superpowers/specs/2026-08-09-delegations-schnittstelle-design.md`.
 
 Mails go only to the names in `KITELEFON_PERSONEN` and to addresses from

@@ -373,9 +373,8 @@ class RemoteTaskQueue:
         payload: dict[str, Any],
         konsument: str | None = None,
     ) -> int:
-        # Die Spalte 'konsument' gibt es erst nach Plan 3 — nur mitschicken,
-        # wenn tatsaechlich gesetzt, sonst bricht das INSERT auf einer
-        # aelteren Tabelle.
+        # Send the 'konsument' column only when it is set. Otherwise the INSERT
+        # would fail on an older table that does not have the column.
         if konsument is not None:
             sql = """
                 INSERT INTO tasks (source, agent_type, description,
