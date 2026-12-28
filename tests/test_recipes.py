@@ -1068,3 +1068,132 @@ def test_read_recipe_schema_has_optional_portionen():
     feld = schema["properties"]["portionen"]
     assert (feld["type"], feld["minimum"], feld["maximum"]) == ("integer", 1, 100)
     assert "portionen" not in schema["required"]
+
+
+# --- changing a saved recipe: omitted and removed fields (mise-en-place#403) ---
+
+
+def _voll(**felder):
+    werte = dict(
+        title="Couscous",
+        description="Sommerlich",
+        servings=6,
+        prep_time_minutes=10,
+        cook_time_minutes=0,
+        ingredients=[Ingredient(name="Couscous", amount=100, unit="g")],
+        instructions=["Mischen"],
+        tags=["schnell"],
+    )
+    return Recipe(**{**werte, **felder})
+
+
+def _antwort_des_modells(**felder) -> Recipe:
+    """Parsed from JSON like the SDK does it, so only these keys count as named."""
+    roh = {
+        "title": "Couscous",
+        "ingredients": [{"name": "Couscous", "amount": 100, "unit": "g"}],
+        "instructions": ["Mischen"],
+        **felder,
+    }
+    return Recipe.model_validate_json(json.dumps(roh))
+
+
+async def _aendern_per_put(monkeypatch, basis, antwort):
+    recipes._stand("telefon").saved = ("abc", basis)
+    falscher_generator(monkeypatch, antwort)
+    transport, gesehen = _antwort(200, {"id": "abc"})
+    ergebnis = await handle_modify_recipe({"change": "x"}, transport=transport)
+    assert ergebnis["ok"] is True
+    return ergebnis, json.loads(gesehen[0].content), recipes._stand("telefon").saved[1]
+
+
+_LEERBAR = [
+    ("description", "description", "Sommerlich"),
+    ("prep_time_minutes", "prepTime", 10),
+    ("cook_time_minutes", "cookTime", 0),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("feld, schluessel, alt", _LEERBAR)
+async def test_put_sends_null_for_a_removed_field(monkeypatch, feld, schluessel, alt):
+    _, body, gemerkt = await _aendern_per_put(
+        monkeypatch, _voll(), _antwort_des_modells(**{feld: None})
+    )
+    assert body[schluessel] is None
+    assert getattr(gemerkt, feld) is None
+
+
+@pytest.mark.asyncio
+async def test_put_leaves_out_omitted_fields_and_keeps_their_values(monkeypatch):
+    ergebnis, body, gemerkt = await _aendern_per_put(monkeypatch, _voll(), _antwort_des_modells())
+    assert set(body) == {"title", "ingredients", "instructions", "source", "language"}
+    assert gemerkt.model_dump() == _voll().model_dump()
+    assert ergebnis["portionen"] == 6
+
+
+@pytest.mark.asyncio
+async def test_put_sends_changed_fields(monkeypatch):
+    neu = dict(
+        description="Winterlich",
+        servings=2,
+        prep_time_minutes=5,
+        cook_time_minutes=20,
+        tags=["warm"],
+    )
+    _, body, gemerkt = await _aendern_per_put(monkeypatch, _voll(), _antwort_des_modells(**neu))
+    assert (body["description"], body["servings"], body["tags"]) == ("Winterlich", 2, ["warm"])
+    assert (body["prepTime"], body["cookTime"]) == (5, 20)
+    assert gemerkt.servings == 2 and gemerkt.tags == ["warm"]
+
+
+@pytest.mark.asyncio
+async def test_put_sends_explicitly_empty_tags(monkeypatch):
+    _, body, gemerkt = await _aendern_per_put(monkeypatch, _voll(), _antwort_des_modells(tags=[]))
+    assert body["tags"] == [] and gemerkt.tags == []
+
+
+@pytest.mark.asyncio
+async def test_put_sends_no_null_for_a_field_that_was_already_empty(monkeypatch):
+    leer = dict(description=None, prep_time_minutes=None, cook_time_minutes=None)
+    _, body, _ = await _aendern_per_put(monkeypatch, _voll(**leer), _antwort_des_modells(**leer))
+    assert not {"description", "prepTime", "cookTime"} & set(body)
+
+
+@pytest.mark.asyncio
+async def test_second_change_after_an_omission_still_knows_the_old_values(monkeypatch):
+    await _aendern_per_put(monkeypatch, _voll(), _antwort_des_modells())
+    zweite = _antwort_des_modells(description=None)
+    basis = recipes._stand("telefon").saved[1]
+    _, body, _ = await _aendern_per_put(monkeypatch, basis, zweite)
+    assert body["description"] is None and "servings" not in body
+
+
+@pytest.mark.asyncio
+async def test_unsaved_draft_keeps_omitted_fields_and_posts_without_null(monkeypatch):
+    recipes._stand("telefon").draft = _voll()
+    falscher_generator(monkeypatch, _antwort_des_modells(description=None))
+    ergebnis = await handle_modify_recipe({"change": "ohne Beschreibung"})
+    entwurf = recipes._stand("telefon").draft
+    assert entwurf.description is None
+    assert (entwurf.servings, entwurf.tags, entwurf.prep_time_minutes) == (6, ["schnell"], 10)
+    assert ergebnis["portionen"] == 6
+
+    transport, gesehen = _antwort(201, {"id": "abc"})
+    await handle_confirm_recipe({}, transport=transport)
+    body = json.loads(gesehen[0].content)
+    assert gesehen[0].method == "POST"
+    assert "description" not in body and None not in body.values()
+    assert (body["servings"], body["tags"], body["prepTime"]) == (6, ["schnell"], 10)
+
+
+def test_output_schema_leaves_these_fields_optional():
+    """If they ever become required, the model_fields_set handling is moot."""
+    from anthropic import transform_schema
+
+    schema = transform_schema(Recipe)
+    assert set(schema["required"]) == {"title", "ingredients", "instructions"}
+
+
+def test_change_prompt_asks_for_explicit_null():
+    assert "ausdrücklich auf null" in recipes._aenderungs_prompt(_voll(), "x")
