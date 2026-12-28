@@ -1197,3 +1197,22 @@ def test_output_schema_leaves_these_fields_optional():
 
 def test_change_prompt_asks_for_explicit_null():
     assert "ausdrücklich auf null" in recipes._aenderungs_prompt(_voll(), "x")
+
+
+def test_output_schema_names_the_categories():
+    from anthropic import transform_schema
+
+    feld = transform_schema(Recipe)["$defs"]["Ingredient"]["properties"]["category"]
+    assert feld["enum"] == list(recipes.CATEGORIES)
+    assert len(feld["enum"]) == 11 and feld["enum"][-1] == "Sonstiges"
+
+
+@pytest.mark.parametrize("wert", ["Gemüse", "", None, 3, ["Tiefkühl"]])
+def test_unknown_category_becomes_sonstiges(wert):
+    rezept = _antwort_des_modells(ingredients=[{"name": "Möhre", "category": wert}])
+    assert rezept.ingredients[0].category == "Sonstiges"
+
+
+def test_known_category_arrives_in_the_payload():
+    rezept = _antwort_des_modells(ingredients=[{"name": "Möhre", "category": "Obst & Gemüse"}])
+    assert recipes._payload(rezept)["ingredients"][0]["category"] == "Obst & Gemüse"

@@ -62,6 +62,21 @@ EINHEITEN = (
     "handvoll",
 )
 UNITS = Literal[EINHEITEN]  # type: ignore[valid-type]
+# Copy of INGREDIENT_CATEGORIES in mise-en-place (src/lib/categories.ts), keep in
+# sync by hand. The server stores anything else as "Sonstiges".
+CATEGORIES = (
+    "Obst & Gemüse",
+    "Fleisch & Fisch",
+    "Milchprodukte & Eier",
+    "Brot & Backwaren",
+    "Nudeln, Reis & Getreide",
+    "Konserven & Fertigprodukte",
+    "Gewürze & Kräuter",
+    "Öle & Essig",
+    "Tiefkühl",
+    "Getränke",
+    "Sonstiges",
+)
 MAX_SERVINGS = 100
 # Wie RECIPE_LIMITS in mise-en-place (src/lib/validators.ts), von Hand
 # mitzuziehen. Was darueber liegt, wird gekuerzt: die API antwortete mit 400,
@@ -110,11 +125,22 @@ Schritt = Annotated[str, _text(MAX_STEP_LENGTH)]
 Tag = Annotated[str, _text(MAX_TAG_LENGTH)]
 
 
+def _known_category(value):
+    """An unknown category must not reject the whole recipe."""
+    return value if value in CATEGORIES else "Sonstiges"
+
+
+Category = Annotated[
+    Literal[CATEGORIES],  # type: ignore[valid-type]
+    BeforeValidator(_known_category),
+]
+
+
 class Ingredient(BaseModel):
     name: Annotated[str, _text(MAX_INGREDIENT_NAME_LENGTH)] = Field(..., min_length=1)
     amount: float = Field(default=1, ge=0)
     unit: UNITS = "stueck"
-    category: str = "Sonstiges"
+    category: Category = "Sonstiges"
 
 
 class Recipe(BaseModel):
