@@ -148,7 +148,7 @@ Mit Spotify Duo
 (zwei Konten) erkennt das Telefon **nicht** an der Stimme, sondern in einer
 sauberen Kaskade, wer dran ist:
 
-1. Beim Abheben: „Wer ist da?" → Name fürs ganze Gespräch.
+1. Der Anrufer nennt im Gespräch seinen Namen → gilt fürs ganze Gespräch. Das Telefon fragt nicht danach.
 2. Selbstnennung im Wunsch: „Hier Florian, spiel meine Abendliste" → Name
    wird direkt mitgegeben.
 3. Unbekannt: Handler sucht die Playlist in **beiden** Konten. Genau ein
