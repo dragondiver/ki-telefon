@@ -26,13 +26,13 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import quote
 
 import anthropic
 import httpx
 from dotenv import load_dotenv
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import AfterValidator, BaseModel, BeforeValidator, Field, ValidationError
 
 load_dotenv()
 log = logging.getLogger(__name__)
@@ -60,26 +60,83 @@ EINHEITEN = (
     "handvoll",
 )
 UNITS = Literal[EINHEITEN]  # type: ignore[valid-type]
-MAX_TITLE_LENGTH = 200
 MAX_SERVINGS = 100
+# Wie RECIPE_LIMITS in mise-en-place (src/lib/validators.ts), von Hand
+# mitzuziehen. Was darueber liegt, wird gekuerzt: die API antwortete mit 400,
+# und eine harte Grenze im Modell verwuerfe das ganze Rezept, denn das
+# Ausgabeschema erzwingt maxLength/maxItems nicht.
+MAX_TITLE_LENGTH = 200
+MAX_DESCRIPTION_LENGTH = 2000
+MAX_STEPS = 100
+MAX_STEP_LENGTH = 5000
+MAX_TAGS = 30
+MAX_TAG_LENGTH = 50
+MAX_INGREDIENTS = 100
+MAX_INGREDIENT_NAME_LENGTH = 300
+
+
+def _text(maximum: int):
+    """Auf `maximum` Zeichen kuerzen, gezaehlt wie in JavaScript (UTF-16)."""
+
+    def kuerzen(wert: str) -> str:
+        roh = wert.encode("utf-16-le", "surrogatepass")
+        if len(roh) <= 2 * maximum:
+            return wert
+        log.warning("Rezept: Text auf %d Zeichen gekürzt", maximum)
+        # "ignore" laesst ein halbiertes Surrogatpaar am Ende weg.
+        return roh[: 2 * maximum].decode("utf-16-le", "ignore")
+
+    return AfterValidator(kuerzen)
+
+
+def _liste(maximum: int):
+    def kuerzen(werte: list) -> list:
+        if len(werte) > maximum:
+            log.warning("Rezept: Liste von %d auf %d Einträge gekürzt", len(werte), maximum)
+        return werte[:maximum]
+
+    return AfterValidator(kuerzen)
+
+
+def _ohne_leere(werte):
+    if not isinstance(werte, list):
+        return werte  # den Typfehler meldet Pydantic
+    return [w for w in werte if not (isinstance(w, str) and not w.strip())]
+
+
+Schritt = Annotated[str, _text(MAX_STEP_LENGTH)]
+Tag = Annotated[str, _text(MAX_TAG_LENGTH)]
 
 
 class Ingredient(BaseModel):
-    name: str = Field(..., min_length=1)
+    name: Annotated[str, _text(MAX_INGREDIENT_NAME_LENGTH)] = Field(..., min_length=1)
     amount: float = Field(default=1, ge=0)
     unit: UNITS = "stueck"
     category: str = "Sonstiges"
 
 
 class Recipe(BaseModel):
-    title: str = Field(..., min_length=1, max_length=MAX_TITLE_LENGTH)
-    description: str | None = None
+    title: Annotated[str, _text(MAX_TITLE_LENGTH)] = Field(
+        ..., min_length=1, description=f"Höchstens {MAX_TITLE_LENGTH} Zeichen."
+    )
+    description: Annotated[str, _text(MAX_DESCRIPTION_LENGTH)] | None = Field(
+        default=None, description=f"Höchstens {MAX_DESCRIPTION_LENGTH} Zeichen."
+    )
     servings: int = Field(default=4, ge=1, le=MAX_SERVINGS)
     prep_time_minutes: int | None = Field(default=None, ge=0)
     cook_time_minutes: int | None = Field(default=None, ge=0)
-    ingredients: list[Ingredient] = Field(..., min_length=1)
-    instructions: list[str] = Field(..., min_length=1)
-    tags: list[str] = Field(default_factory=list)
+    ingredients: Annotated[list[Ingredient], _liste(MAX_INGREDIENTS)] = Field(
+        ..., min_length=1, description=f"Höchstens {MAX_INGREDIENTS}."
+    )
+    instructions: Annotated[list[Schritt], BeforeValidator(_ohne_leere), _liste(MAX_STEPS)] = Field(
+        ...,
+        min_length=1,
+        description=f"Höchstens {MAX_STEPS} Schritte zu je {MAX_STEP_LENGTH} Zeichen.",
+    )
+    tags: Annotated[list[Tag], BeforeValidator(_ohne_leere), _liste(MAX_TAGS)] = Field(
+        default_factory=list,
+        description=f"Höchstens {MAX_TAGS} Stichworte zu je {MAX_TAG_LENGTH} Zeichen.",
+    )
 
 
 SYSTEM_PROMPT = f"""Du bist ein erfahrener Hobbykoch und entwirfst alltagstaugliche \
