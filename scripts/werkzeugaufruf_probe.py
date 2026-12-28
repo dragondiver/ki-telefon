@@ -33,11 +33,10 @@ Der Schluessel kommt aus der Umgebung (OPENAI_API_KEY), nie aus dem Repo und
 nie in die Ausgabe:
 
     set -a; . ~/Development/ki-telefon/.env; set +a
-    uv run python scripts/werkzeugaufruf_probe.py --wiederholungen 3
+    uv run python scripts/werkzeugaufruf_probe.py
 
 Faelle mal Wiederholungen muessen <= `--max-laeufe` (Standard 100) bleiben, sonst
-bricht das Skript ab, ohne etwas zu senden. Bei 24 Faellen sind das 72 Laeufe;
-fuer mehr Wiederholungen `--max-laeufe` ausdruecklich angeben.
+bricht das Skript ab, ohne etwas zu senden. 25 Faelle mal 3 sind 75 Laeufe; fuer mehr Wiederholungen `--max-laeufe` ausdruecklich angeben.
 
 Nur die Laengen- und Sprach-Faelle:
 
@@ -52,8 +51,8 @@ its cost:
 
 The group is MUSIK_FAELLE: which speaker `spotify_play` gets, the mix, pausing,
 and a radio station on the hi-fi, where only "no spotify_play" is checked
-because the phone has no tool for the hi-fi's source. With the default of 5
-repetitions that is 30 runs, about 60 model responses (a run with a tool call
+because the phone has no tool for the hi-fi's source. With the default of 3
+repetitions that is 18 runs, about 36 model responses (a run with a tool call
 is two). Single cases work with `--fall <name>`.
 
 Der Lauf kostet Geld (jeder Lauf ist ein paar Antworten des Realtime-Modells);
@@ -1165,7 +1164,7 @@ KEIN_SCHLUESSEL = (
 
 def main(argv: list[str] | None = None, *, verbinder: Verbinder | None = None) -> int:
     p = argparse.ArgumentParser(description="Werkzeugaufruf-Probe gegen die Realtime-API (Text).")
-    p.add_argument("--wiederholungen", type=int, default=5, help="Läufe je Fall (Standard 5)")
+    p.add_argument("--wiederholungen", type=int, default=3, help="Läufe je Fall (Standard 3)")
     p.add_argument(
         "--max-laeufe",
         type=int,

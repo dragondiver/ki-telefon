@@ -912,12 +912,12 @@ def test_music_group_runs_only_on_request_with_fake_results(monkeypatch, capsys)
         )
         return transports[-1]
 
-    argv = ["--musik", "--fall", "musik_aus", "--wiederholungen", "1"]
+    argv = ["--musik", "--fall", "musik_aus", "--fall", "stopp_reden", "--wiederholungen", "1"]
     assert probe.main(argv, verbinder=connect) == 0
     out = capsys.readouterr().out
     rows = {line.split()[0] for line in out.splitlines() if line.split()}
-    assert set(MUSIC) <= rows and "merke_italienurlaub" not in rows
-    assert len(transports) == len(MUSIC)
+    assert set(MUSIC) | {"stopp_reden"} <= rows and "merke_italienurlaub" not in rows
+    assert len(transports) == len(MUSIC) + 1
     for transport in transports:
         results = [
             json.loads(e["item"]["output"])
@@ -925,3 +925,16 @@ def test_music_group_runs_only_on_request_with_fake_results(monkeypatch, capsys)
             if e.get("item", {}).get("type") == "function_call_output"
         ]
         assert results == [{"ok": True, "spielt": "Queen"}]
+
+
+def test_default_run_fits_the_limit_and_has_no_music(monkeypatch, capsys):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    runs = []
+
+    async def fake_try(cases, *args, **kwargs):
+        runs.extend(f.name for f in cases)
+        return []
+
+    monkeypatch.setattr(probe, "probiere", fake_try)
+    probe.main([])
+    assert runs == [f.name for f in probe.FAELLE]
