@@ -1,4 +1,4 @@
-"""spotify_play kind='mix': das Modell nennt die Titel, der Code sucht und spielt sie (#116)."""
+"""spotify_play kind='mix': the model names the titles, the code searches and plays them (#116)."""
 
 import asyncio
 import json
@@ -9,7 +9,11 @@ import pytest
 
 from kitelefon import roles
 from kitelefon.agents import spotify
-from kitelefon.agents.spotify import NICHTS_GEFUNDEN_HINWEIS, handle_spotify_play
+from kitelefon.agents.spotify import (
+    MIX_NICHTS_GEFUNDEN_HINWEIS,
+    _passender_treffer,
+    handle_spotify_play,
+)
 from kitelefon.tools import SPOTIFY_PLAY_TOOL_SCHEMA
 from kitelefon.werkzeugdienst import start_server
 
@@ -34,7 +38,7 @@ def track(uri: str, name: str, *artists: str) -> dict:
 
 
 class FakeSpotify:
-    """Spotify hinter einem MockTransport. `katalog`: Suchbegriff -> Kandidaten."""
+    """Spotify behind a MockTransport. `katalog` maps a search query to candidates."""
 
     def __init__(self, katalog: dict | None = None) -> None:
         self.katalog = katalog or {}
@@ -177,7 +181,7 @@ async def test_429_beendet_das_suchen_und_spielt_das_gefundene(fake, caplog):
     ergebnis = await mix(liste)
 
     assert ergebnis["ok"] is True
-    # Die neben dem 429 laufenden Suchen duerfen zu Ende gehen, neue beginnen nicht.
+    # The searches running next to the 429 may finish, no new one starts.
     assert len(fake.suchen) <= 8
     assert fake.suchen.count("Stueck04 Band04") == 1
     assert fake.plays[0][1][:4] == uris(0, 1, 2, 3)
@@ -201,7 +205,8 @@ async def test_kein_treffer(fake):
     ergebnis = await mix([wunsch(0), wunsch(1)])
 
     assert ergebnis["ok"] is False
-    assert ergebnis["hinweis"] == NICHTS_GEFUNDEN_HINWEIS
+    assert ergebnis["hinweis"] == MIX_NICHTS_GEFUNDEN_HINWEIS
+    assert "noch einmal" in ergebnis["hinweis"] and "ehrlich" in ergebnis["hinweis"]
     assert len(ergebnis["nicht_gefunden"]) == 2
     assert fake.plays == []
 
@@ -295,7 +300,9 @@ async def test_duplikate_nur_einmal(fake):
 
 
 async def test_mehr_als_fuenfzehn_titel_werden_gekuerzt(fake, caplog):
-    await mix(fuellen(fake, 18))
+    ergebnis = await mix(fuellen(fake, 18))
+
+    assert ergebnis["nicht_gefunden"] == [f"'Stueck{n}' von Band{n}" for n in (15, 16, 17)]
 
     assert fake.plays == [("d1", uris(*range(15)))]
     assert len(fake.suchen) == 15
@@ -329,3 +336,115 @@ def test_beschreibung_und_prompt_schicken_vage_wuensche_in_den_mix():
         assert "zu X passt" in text
         assert "einen konkreten Titel oder Künstler" not in text
         assert "einen passenden\n  Titel oder Künstler" not in text
+
+
+@pytest.mark.parametrize(
+    "titel, kuenstler, gefunden_titel, gefunden_kuenstler",
+    [
+        ("A Fistful of Dollars", "Ennio Morricone", "For a Few Dollars More", "Ennio Morricone"),
+        ("The Good, the Bad and the Ugly", "Morricone", "The Good Life", "Morricone"),
+        ("Main Theme from Unforgiven", "Lennie Niehaus", "Love Theme", "Lennie Niehaus"),
+        ("Imperial March", "John Williams", "March of the Toreadors", "John Denver"),
+        (
+            "Imperial March",
+            "London Symphony Orchestra",
+            "Radetzky March",
+            "Vienna Philharmonic Orchestra",
+        ),
+        ("Sweet Child O' Mine", "Guns N' Roses", "Sweet Caroline", "The Roses"),
+        ("Hurt", "Johnny Cash", "Hurt", "Johnny Mathis"),
+        # One field right, the other wrong.
+        ("Imperial March", "John Williams", "Imperial March", "John Denver"),
+        ("Paint It Black", "The Rolling Stones", "Paint It Black", "The Beatles"),
+        (
+            "Imperial March",
+            "London Symphony Orchestra",
+            "Imperial March",
+            "Vienna Philharmonic Orchestra",
+        ),
+        ("Hurt", "Johnny Cash", "Hurt So Good", "Johnny Cash"),
+        ("Go", "Moby", "Go Your Own Way", "Moby"),
+        ("Hurt", "Johnny", "Hurt", "Johnny Cash"),
+    ],
+)
+def test_falsches_paar_wird_verworfen(titel, kuenstler, gefunden_titel, gefunden_kuenstler):
+    items = [track("x", gefunden_titel, gefunden_kuenstler)]
+
+    assert _passender_treffer(titel, kuenstler, items) is None
+
+
+@pytest.mark.parametrize(
+    "titel, kuenstler, gefunden_titel, gefunden_kuenstler",
+    [
+        ("The Ecstasy of Gold", "Morricone", "The Ecstasy Of Gold", "Ennio Morricone"),
+        ("Halo", "Beyonce", "Halo", "Beyoncé"),
+        ("Schrei nach Liebe", "Die Aerzte", "Schrei nach Liebe", "Die Ärzte"),
+        ("Ace of Spades", "Motorhead", "Ace of Spades", "Motörhead"),
+        ("Go", "Moby", "Go - Remastered", "Moby"),
+        ("If", "Bread", "If - Remastered", "Bread"),
+        ("Maktoube", "Marzieh", "Maktoube - Remastered", "Marzieh"),
+        ("Satisfaction", "Rolling Stones", "(I Can't Get No) Satisfaction", "The Rolling Stones"),
+        ("I Can't Get No Satisfaction", "Stones", "(I Can't Get No) Satisfaction", "The Stones"),
+        ("Imperial March", "John Williams", "Star Wars - The Imperial March", "John Williams"),
+        ("Sweet Child O' Mine", "Guns N Roses", "Sweet Child O’ Mine", "Guns N' Roses"),
+        ("T.N.T.", "AC/DC", "TNT", "AC/DC"),
+        ("In the Mood", "Glenn Miller Orchestra", "In The Mood", "Glenn Miller"),
+    ],
+)
+def test_richtiges_paar_wird_angenommen(titel, kuenstler, gefunden_titel, gefunden_kuenstler):
+    items = [track("x", gefunden_titel, gefunden_kuenstler)]
+
+    assert _passender_treffer(titel, kuenstler, items) == items[0]
+
+
+@pytest.mark.parametrize(
+    "kuenstler, falsch, richtig",
+    [
+        ("Johnny Cash", "Johnny Mathis", "Johnny Cash"),
+        ("Johnny Cash", "Johnny Cash Tribute Band", "Johnny Cash"),
+        ("John Williams", "John Mayer Tribute", "John Williams"),
+    ],
+)
+def test_rangfolge_nimmt_den_passenderen_kuenstler(kuenstler, falsch, richtig):
+    items = [track("x", "Hurt", falsch), track("y", "Hurt", richtig)]
+
+    assert _passender_treffer("Hurt", kuenstler, items) == items[1]
+
+
+def test_rangfolge_nimmt_den_genaueren_titel():
+    items = [
+        track("x", "Ecstasy of Gold Reprise", "Morricone"),
+        track("y", "The Ecstasy of Gold", "Morricone"),
+    ]
+
+    assert _passender_treffer("Ecstasy of Gold", "Morricone", items) == items[1]
+
+
+async def test_richtiger_kuenstler_falscher_titel_spielt_nicht(fake):
+    fake.katalog["A Fistful of Dollars Ennio Morricone"] = [
+        track("x", "For a Few Dollars More", "Ennio Morricone")
+    ]
+
+    ergebnis = await mix([{"titel": "A Fistful of Dollars", "kuenstler": "Ennio Morricone"}])
+
+    assert ergebnis["ok"] is False
+    assert fake.plays == []
+
+
+@pytest.mark.parametrize("thema", [None, ""])
+async def test_mix_ohne_thema_spielt(fake, thema):
+    ergebnis = await mix(fuellen(fake, 2), playlist=thema)
+
+    assert ergebnis["ok"] is True
+    assert "Thema" not in ergebnis["ack"]
+    assert fake.plays == [("d1", uris(0, 1))]
+
+
+async def test_programmierfehler_in_der_suche_bleibt_laut(fake, monkeypatch):
+    def kaputt(*args):
+        raise RuntimeError("Fehler im Code")
+
+    monkeypatch.setattr(spotify, "_passender_treffer", kaputt)
+
+    with pytest.raises(RuntimeError):
+        await mix(fuellen(fake, 1))
