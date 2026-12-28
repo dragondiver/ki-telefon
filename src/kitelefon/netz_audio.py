@@ -122,6 +122,8 @@ class NetzAudioIO:
         # den Event-Loop einzufrieren (der haengt an derselben Funktion).
         self._uhr = uhr
         self._ws: Any = None
+        # False, sobald stop() von aussen kam: dann leiht niemand mehr (#110).
+        self._gebraucht = False
         self._loop: asyncio.AbstractEventLoop | None = None
         self._leser: asyncio.Task | None = None
         self._sender: asyncio.Task | None = None
@@ -146,11 +148,28 @@ class NetzAudioIO:
 
     async def start_output(self) -> None:
         """Verbinden und das Gerät leihen. Wirft GeraetBesetzt oder VerleihFehler."""
+        self._gebraucht = True
+        await self._verbindung_aufbauen()
+
+    async def _verbindung_aufbauen(self) -> None:
         if self._ws is not None:
             return
         self._loop = asyncio.get_running_loop()
-        self._ws = await self._leihen()
+        ws = await self._leihen()
+        if not self._gebraucht:
+            # stop() kam, waehrend wir noch liehen, und fand nichts zum
+            # Zurueckgeben (#110).
+            await self._zurueckgeben(ws)
+            return
+        self._ws = ws
         self.verloren.clear()
+        # Zeitstempel der alten Verbindung gelten nicht fuer die neue: der
+        # Wachhund hielte sie sonst sofort wieder fuer still.
+        self._letzter_mic_frame = None
+        self._letzter_signal_frame = None
+        self._letzte_wiedergabe = None
+        self._letztes_stueck = None
+        self._spiel_ende = 0.0
         self._geraet_spielt = False
         self._leser = self._loop.create_task(self._lesen(self._ws))
         self._sender = self._loop.create_task(self._senden(self._ws))
@@ -196,6 +215,8 @@ class NetzAudioIO:
             nachricht = json.loads(antwort)
         except ValueError as exc:
             raise VerleihFehler(f"unlesbare Antwort der Bridge: {antwort!r}") from exc
+        if not isinstance(nachricht, dict):
+            raise VerleihFehler(f"Antwort der Bridge ist kein JSON-Objekt: {antwort[:80]!r}")
         typ = nachricht.get("type")
         if typ == "verliehen":
             log.info("Gerät verliehen: %s", self._url)
@@ -206,34 +227,47 @@ class NetzAudioIO:
 
     async def stop(self) -> None:
         """Gerät zurückgeben und die Verbindung schließen. Mehrfach aufrufbar."""
+        self._gebraucht = False
+        await self._trennen()
+
+    async def _trennen(self) -> None:
         ws = self._ws
         self._ws = None
         try:
             await self._tasks_beenden()
-            if ws is None:
-                return
-            with contextlib.suppress(Exception):
-                async with asyncio.timeout(ZURUECKGEBEN_TIMEOUT_S):
-                    await ws.send(json.dumps({"type": "zurueckgeben"}))
         finally:
             # Auch beim Abbruch (Auflegen waehrend des Zurueckschaltens): self._ws
             # ist schon leer, ein zweites stop() faende die Verbindung nicht.
             self._puffer_leeren()
             if ws is not None:
-                await self._schliessen(ws)
-                self._geraet_spielt = False
-                log.info("Gerät zurückgegeben")
+                await self._zurueckgeben(ws)
+
+    async def _zurueckgeben(self, ws: Any) -> None:
+        """`zurueckgeben` schicken und schliessen; schliesst auch beim Abbruch."""
+        try:
+            with contextlib.suppress(Exception):
+                async with asyncio.timeout(ZURUECKGEBEN_TIMEOUT_S):
+                    await ws.send(json.dumps({"type": "zurueckgeben"}))
+        finally:
+            await self._schliessen(ws)
+            self._geraet_spielt = False
+            log.info("Gerät zurückgegeben")
 
     async def neu_verbinden(self) -> None:
         """Verbindung trennen und das Gerät neu leihen (Selbstheilung des Wachhunds).
 
         Bricht der Neuaufbau ab, ist `verloren` gesetzt, damit der
-        CallManager nicht auf einer toten Leitung sitzen bleibt.
+        CallManager nicht auf einer toten Leitung sitzen bleibt. Kam
+        inzwischen ein stop() von aussen, wird nicht neu geliehen (#110).
         """
-        await self.stop()
+        await self._trennen()
+        if not self._gebraucht:
+            return
         try:
-            await self.start_output()
+            await self._verbindung_aufbauen()
         except VerleihFehler:
+            if not self._gebraucht:
+                return
             self.verloren.set()
             self._mikro_ende()
             raise

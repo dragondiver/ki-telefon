@@ -618,7 +618,8 @@ class DelegateTaskArgs(BaseModel):
 
 
 class ZustellungAendernArgs(BaseModel):
-    task_id: int
+    # None, wenn delegate_task keine Id geliefert hat (Aufgabe noch im Puffer).
+    task_id: int | None = None
     deliver_via: Literal["email", "callback", "elektra"]
     deliver_to: str | None = None
 
@@ -648,6 +649,15 @@ def handle_delegate_task(raw_args: dict[str, Any], queue: TaskSink) -> dict[str,
         deliver_to=deliver_to,
         payload=raw_args,
     )
+    if task_id is None:
+        return {
+            "ok": True,
+            "ack": (
+                "Aufgabe ist notiert, aber noch nicht übergeben: Die Datenbank ist gerade "
+                "nicht erreichbar, sie geht später raus. Es gibt noch keine task_id, "
+                "zustellung_aendern geht für diese Aufgabe nicht."
+            ),
+        }
     return {
         "ok": True,
         "task_id": task_id,
@@ -732,6 +742,14 @@ def handle_zustellung_aendern(raw_args: dict[str, Any], queue: TaskSink) -> dict
         args = ZustellungAendernArgs.model_validate(raw_args)
     except ValidationError as e:
         return {"ok": False, "error": str(e)}
+
+    if args.task_id is None:
+        return {
+            "ok": False,
+            "error": (
+                "Die Aufgabe ist noch nicht übergeben, ihr Zustellweg lässt sich noch nicht ändern."
+            ),
+        }
 
     deliver_to = args.deliver_to or ""
     if args.deliver_via == "email" and deliver_to.strip():

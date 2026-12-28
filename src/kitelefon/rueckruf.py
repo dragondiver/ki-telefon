@@ -18,7 +18,8 @@ Der Vertrag mit heim-agent (`deliver.py:_ring`):
     202  angenommen, das Telefon klingelt gleich
     503  gerade im Gespräch — später nochmal
     401  Token fehlt oder stimmt nicht
-    400  kein JSON oder kein Ergebnis darin
+    400  kein JSON, kein Ergebnis darin, unlesbare task_id oder Content-Length
+    413  Body über MAX_BODY
 """
 
 import asyncio
@@ -34,6 +35,10 @@ log = logging.getLogger(__name__)
 # und es blaeht den Prompt auf. Der Rest steht in der Datenbank.
 MAX_ERGEBNIS = 4000
 MAX_BODY = 64 * 1024
+# Fuer Kopf und Body je so lange: sonst haelt ein stummer Client die
+# Verbindung endlos offen (der Token wird erst danach geprueft).
+KOPF_TIMEOUT_S = 10.0
+BODY_TIMEOUT_S = 10.0
 
 
 @dataclass(frozen=True)
@@ -74,7 +79,19 @@ def token_gleich(gesendet: str, erwartet: str) -> bool:
     return hmac.compare_digest(leitung, als_latin1) or passt
 
 
-async def _lies_anfrage(reader: asyncio.StreamReader) -> tuple[str, str, dict[str, str], bytes]:
+def koerper_laenge(kopf: dict[str, str], maximum: int) -> int:
+    """Content-Length pruefen; fehlt sie, gibt es keinen Body."""
+    roh = kopf.get("content-length", "0")
+    if not (roh.isascii() and roh.isdigit()):
+        raise _Fehler(400, "Content-Length unlesbar")
+    ziffern = roh.lstrip("0") or "0"
+    # Erst die Stellen zaehlen: int() wirft bei mehr als 4300 Ziffern.
+    if len(ziffern) > len(str(maximum)) or int(ziffern) > maximum:
+        raise _Fehler(413, "Anfrage zu gross")
+    return int(ziffern)
+
+
+async def _lies_kopf(reader: asyncio.StreamReader) -> tuple[str, str, dict[str, str]]:
     kopfzeile = await reader.readline()
     if not kopfzeile:
         raise _Fehler(400, "leere Anfrage")
@@ -93,11 +110,14 @@ async def _lies_anfrage(reader: asyncio.StreamReader) -> tuple[str, str, dict[st
         # mit denen ein Umlaut-Token enden kann.
         kopf[name.strip().lower()] = wert.strip(" \t\r\n")
 
-    laenge = int(kopf.get("content-length", "0") or 0)
-    if laenge > MAX_BODY:
-        raise _Fehler(400, "Anfrage zu gross")
-    koerper = await reader.readexactly(laenge) if laenge else b""
-    return methode, pfad.split("?", 1)[0], kopf, koerper
+    return methode, pfad.split("?", 1)[0], kopf
+
+
+async def _lies_anfrage(reader: asyncio.StreamReader) -> tuple[str, str, dict[str, str], bytes]:
+    methode, pfad, kopf = await asyncio.wait_for(_lies_kopf(reader), KOPF_TIMEOUT_S)
+    laenge = koerper_laenge(kopf, MAX_BODY)
+    koerper = await asyncio.wait_for(reader.readexactly(laenge), BODY_TIMEOUT_S) if laenge else b""
+    return methode, pfad, kopf, koerper
 
 
 def _pruefe(
@@ -131,8 +151,13 @@ def _pruefe(
         # Fehler als ein Telefon, das grundlos klingelt.
         raise _Fehler(400, "kein Ergebnis im Rueckruf")
 
+    try:
+        task_id = int(daten.get("task_id") or 0)
+    except (TypeError, ValueError, OverflowError):
+        raise _Fehler(400, "task_id unlesbar") from None
+
     return Rueckruf(
-        task_id=int(daten.get("task_id") or 0),
+        task_id=task_id,
         beschreibung=str(daten.get("description") or "").strip(),
         ergebnis=ergebnis[:MAX_ERGEBNIS],
         rolle=str(daten.get("role_name") or "").strip(),
@@ -146,6 +171,7 @@ def _antwort(status: int, text: str) -> bytes:
         401: "Unauthorized",
         404: "Not Found",
         405: "Method Not Allowed",
+        413: "Content Too Large",
         503: "Service Unavailable",
     }.get(status, "Error")
     koerper = json.dumps({"status": status, "message": text}, ensure_ascii=False).encode()
@@ -173,8 +199,8 @@ def make_handler(annahme: Annahme, *, pfad: str, token: str):
             except _Fehler as e:
                 log.warning("Rueckruf abgewiesen (%d): %s", e.status, e.text)
                 writer.write(_antwort(e.status, e.text))
-            except (asyncio.IncompleteReadError, ConnectionError) as e:
-                log.warning("Rueckruf-Verbindung abgebrochen: %s", e)
+            except (TimeoutError, asyncio.IncompleteReadError, ConnectionError) as e:
+                log.warning("Rueckruf-Verbindung abgebrochen: %s", type(e).__name__)
             else:
                 ergebnis = annahme(rueckruf)
                 if asyncio.iscoroutine(ergebnis):
