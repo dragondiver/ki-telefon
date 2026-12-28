@@ -2,8 +2,11 @@
 
 Bei Spotify Duo zweimal laufen lassen: einmal mit deinem Konto im Browser
 eingeloggt, einmal mit dem deiner Frau. Jeder Lauf legt eine Token-Datei an
-(z.B. token_florian.json), die das Telefon danach dauerhaft nutzt — kein
-Browser-Login mehr nötig.
+(z.B. token_florian.json) und trägt das Datum in spotify_logins.json ein.
+
+Spotify lässt eine Anmeldung nach 180 Tagen ablaufen, danach braucht jedes
+Konto einen neuen Lauf. Das Telefon sagt in den letzten 14 Tagen Bescheid.
+https://developer.spotify.com/documentation/web-api/tutorials/refreshing-tokens
 
 Ablauf:
   1. Spotify Developer Dashboard -> deine App -> Settings:
@@ -17,7 +20,8 @@ Ablauf:
        python scripts/spotify_auth.py --account anna
 
 Headless Pi ohne Browser? Script auf dem Mac laufen lassen, die erzeugte
-token_*.json danach auf den Pi kopieren — Connect-Steuerung ist kontoweit.
+token_*.json und spotify_logins.json danach auf den Pi kopieren —
+Connect-Steuerung ist kontoweit.
 """
 
 from __future__ import annotations
@@ -36,6 +40,8 @@ from pathlib import Path
 
 import requests
 from dotenv import load_dotenv
+
+from kitelefon.agents.spotify_login import FILE_NAME, record_login
 
 load_dotenv()
 
@@ -170,10 +176,16 @@ def authorize(account: str) -> None:
             indent=2,
         )
     )
-    # Langlebiges Refresh-Token: nicht world-readable auf einem Mehrbenutzer-Pi liegen lassen.
+    # Refresh-Token: nicht world-readable auf einem Mehrbenutzer-Pi liegen lassen.
     out.chmod(0o600)
     print(f"OK -> {out}")
-    print("Dieses Token ist langlebig; das Telefon erneuert Access-Tokens selbst.")
+    logins = out.with_name(FILE_NAME)
+    try:
+        record_login(account, logins)
+        print(f"OK -> {logins}")
+    except OSError as exc:
+        print(f"Anmeldedatum nicht gespeichert ({exc}). Es gibt keine Warnung vor dem Ablauf.")
+    print("Die Anmeldung gilt 180 Tage. Access-Tokens erneuert das Telefon selbst.")
 
 
 if __name__ == "__main__":
