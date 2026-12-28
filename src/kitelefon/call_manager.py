@@ -1220,9 +1220,15 @@ class CallManager:
 
     @staticmethod
     async def _abwarten(tasks: list[asyncio.Task]) -> None:
+        """Auf abbestellte Tasks warten. Ein Abbruch des Aufrufers kommt durch."""
+        if not tasks:
+            return
+        # wait statt `await t`: sonst verschluckt das Unterdruecken ihres
+        # CancelledError auch den Abbruch, der dem Aufrufer gilt.
+        await asyncio.wait(tasks)
         for t in tasks:
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await t
+            if not t.cancelled():
+                t.exception()  # abgeholt, sonst warnt asyncio
 
     async def _stoppe_mikrofon_pumpe(self) -> None:
         await self._abwarten(self._pumpe_abloesen())
@@ -1262,9 +1268,13 @@ class CallManager:
         alte_tasks = self._pumpe_abloesen()
         self._audio = neues
         self._starte_mikrofon_pumpe(self._session)
-        await self._abwarten(alte_tasks)
-        log.info("Audio umgeschaltet: %s -> %s", type(altes).__name__, type(neues).__name__)
-        await self._audio_stoppen(altes)
+        try:
+            await self._abwarten(alte_tasks)
+            log.info("Audio umgeschaltet: %s -> %s", type(altes).__name__, type(neues).__name__)
+        finally:
+            # Auch beim Abbruch: self._audio zeigt schon auf das neue Backend,
+            # das alte stoppt sonst niemand mehr.
+            await self._audio_stoppen(altes)
 
     async def audio_zurueck(self) -> None:
         """Zurueck auf den Hoerer; ohne Wirkung, wenn er schon aktiv ist."""

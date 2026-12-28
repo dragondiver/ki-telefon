@@ -464,3 +464,66 @@ async def test_ziffer_0_vor_dem_gespraech_faehrt_weiterhin_herunter(tmp_path):
     await asyncio.wait_for(cm.run(), 3.0)
     assert heruntergefahren.is_set()
     assert scheibe.geleert == 0, "ohne Gespraech kein Begleit-Task"
+
+
+# --- Auflegen waehrend des Umschaltens (#101) ----------------------------------
+
+
+class ZaehesMikrofon(FakeBackend):
+    """Die Mikrofon-Pumpe braucht nach dem Abbestellen, bis `weiter` gesetzt ist."""
+
+    def __init__(self, *, synchron: bool = True):
+        super().__init__(synchron=synchron)
+        self.raeumt = asyncio.Event()
+        self.weiter = asyncio.Event()
+
+    async def mic_frames(self):
+        try:
+            async for frame in super().mic_frames():
+                yield frame
+        finally:
+            self.raeumt.set()
+            await self.weiter.wait()
+
+
+@pytest.mark.asyncio
+async def test_auflegen_waehrend_die_scheibe_umschaltet_haengt_nicht(tmp_path):
+    """_in_call bestellt die Scheibe ab und wartet auf sie: verschluckt sie den
+    Abbruch, liest sie weiter Ziffern und das Gespraech endet nie."""
+    dialer = ScheibenDialer()
+    r = Rahmen(tmp_path, dialer=dialer)
+    r.hoerer = r.cm._audio = r.cm._hoerer_audio = ZaehesMikrofon()
+    lauf = await r.anrufen()
+
+    dialer.queue.put_nowait(1)
+    await asyncio.wait_for(r.hoerer.raeumt.wait(), 2.0)
+    r.hook.auflegen()
+    await asyncio.sleep(0.1)
+    r.hoerer.weiter.set()
+    done, _ = await asyncio.wait({lauf}, timeout=3.0)
+
+    if not done:
+        lauf.cancel()
+    assert done, "Gespraech haengt nach dem Auflegen"
+    assert r.cm.state is CallState.IDLE
+    assert not r.netz.laeuft
+
+
+@pytest.mark.asyncio
+async def test_abbruch_beim_zurueckschalten_stoppt_das_netz_trotzdem(tmp_path):
+    netz = ZaehesMikrofon(synchron=False)
+    r = Rahmen(tmp_path, dialer=FakeDialer(digit=1), backend=netz)
+    lauf = await r.anrufen()
+    await r.cm._tool_handler("freisprechen", {})
+
+    zurueck = asyncio.create_task(r.cm._tool_handler("hoerer_zurueck", {}))
+    await asyncio.wait_for(netz.raeumt.wait(), 2.0)
+    zurueck.cancel()
+    await asyncio.sleep(0.05)
+    netz.weiter.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(zurueck, 2.0)
+    assert netz.stops == 1
+    assert not netz.laeuft
+    await r.auflegen(lauf)

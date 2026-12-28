@@ -166,15 +166,16 @@ class NetzAudioIO:
         except Exception as exc:  # noqa: BLE001 — Netz, DNS, Handshake: alles ein Fehler
             raise VerleihFehler(f"keine Verbindung zu {self._url}: {exc}") from exc
         try:
-            return await self._verleihen(ws)
-        except asyncio.CancelledError:
-            # Aufgelegt, waehrend wir auf die Bridge warten (#101): self._ws ist
-            # noch leer, stop() faende nichts. Die Verbindung hier schliessen,
-            # dann gibt die Bridge das Geraet frei.
+            await self._verleihen(ws)
+        except BaseException:
+            # Die einzige Stelle, die hier schliesst, auch beim Auflegen
+            # waehrend des Wartens (#101): self._ws ist noch leer, stop() faende
+            # nichts. Ohne Verbindung gibt die Bridge das Geraet frei.
             await self._schliessen(ws)
             raise
+        return ws
 
-    async def _verleihen(self, ws: Any) -> Any:
+    async def _verleihen(self, ws: Any) -> None:
         """`verleihen` schicken und die Antwort der Bridge auswerten."""
         try:
             await ws.send(json.dumps({"type": "verleihen"}))
@@ -183,27 +184,22 @@ class NetzAudioIO:
             async with asyncio.timeout(self._verleih_timeout_s):
                 antwort = await ws.recv()
         except TimeoutError as exc:
-            await self._schliessen(ws)
             raise VerleihFehler("Bridge antwortet nicht auf verleihen") from exc
         except Exception as exc:  # noqa: BLE001
-            await self._schliessen(ws)
             code = getattr(getattr(exc, "rcvd", None), "code", None)
             if code == 4401:
                 raise VerleihFehler("Bridge lehnt das Token ab (4401)") from exc
             raise VerleihFehler(f"Verbindung beim Verleihen verloren: {exc}") from exc
         if isinstance(antwort, bytes):
-            await self._schliessen(ws)
             raise VerleihFehler("Bridge schickt Audio statt einer Antwort auf verleihen")
         try:
             nachricht = json.loads(antwort)
         except ValueError as exc:
-            await self._schliessen(ws)
             raise VerleihFehler(f"unlesbare Antwort der Bridge: {antwort!r}") from exc
         typ = nachricht.get("type")
         if typ == "verliehen":
             log.info("Gerät verliehen: %s", self._url)
-            return ws
-        await self._schliessen(ws)
+            return
         if typ == "besetzt":
             raise GeraetBesetzt(str(nachricht.get("grund", "")))
         raise VerleihFehler(f"unerwartete Antwort der Bridge: {typ!r}")
@@ -212,17 +208,21 @@ class NetzAudioIO:
         """Gerät zurückgeben und die Verbindung schließen. Mehrfach aufrufbar."""
         ws = self._ws
         self._ws = None
-        await self._tasks_beenden()
-        self._puffer_leeren()
-        if ws is None:
-            return
-        with contextlib.suppress(Exception):
-            await asyncio.wait_for(
-                ws.send(json.dumps({"type": "zurueckgeben"})), ZURUECKGEBEN_TIMEOUT_S
-            )
-        await self._schliessen(ws)
-        self._geraet_spielt = False
-        log.info("Gerät zurückgegeben")
+        try:
+            await self._tasks_beenden()
+            if ws is None:
+                return
+            with contextlib.suppress(Exception):
+                async with asyncio.timeout(ZURUECKGEBEN_TIMEOUT_S):
+                    await ws.send(json.dumps({"type": "zurueckgeben"}))
+        finally:
+            # Auch beim Abbruch (Auflegen waehrend des Zurueckschaltens): self._ws
+            # ist schon leer, ein zweites stop() faende die Verbindung nicht.
+            self._puffer_leeren()
+            if ws is not None:
+                await self._schliessen(ws)
+                self._geraet_spielt = False
+                log.info("Gerät zurückgegeben")
 
     async def neu_verbinden(self) -> None:
         """Verbindung trennen und das Gerät neu leihen (Selbstheilung des Wachhunds).
@@ -269,14 +269,22 @@ class NetzAudioIO:
         fut.result(timeout=VERBINDUNGS_TIMEOUT_S + self._verleih_timeout_s + 1.0)
 
     async def _tasks_beenden(self) -> None:
+        tasks: list[asyncio.Task] = []
         for name in ("_leser", "_sender"):
             task: asyncio.Task | None = getattr(self, name)
             setattr(self, name, None)
             if task is None or task is asyncio.current_task():
                 continue
             task.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await task
+            tasks.append(task)
+        if not tasks:
+            return
+        # wait statt `await task`: ein Abbruch des Aufrufers kommt durch, der
+        # Abbruch des beendeten Tasks selbst nicht.
+        await asyncio.wait(tasks)
+        for task in tasks:
+            if not task.cancelled():
+                task.exception()  # abgeholt, sonst warnt asyncio
 
     def _puffer_leeren(self) -> None:
         while not self._ausgabe.empty():
@@ -292,8 +300,16 @@ class NetzAudioIO:
         """
 
         async def schliessen() -> None:
-            with contextlib.suppress(Exception):
+            try:
                 await asyncio.wait_for(ws.close(), ZURUECKGEBEN_TIMEOUT_S)
+            except TimeoutError:
+                # Die Gegenseite antwortet nicht: ohne abort() bliebe TCP bis
+                # zum Keepalive offen und das Geraet so lange verliehen.
+                transport = getattr(ws, "transport", None)
+                if transport is not None:
+                    transport.abort()
+            except Exception:  # noqa: BLE001 — schliessen darf nichts reissen
+                pass
 
         task = asyncio.ensure_future(schliessen())
         abbruch: asyncio.CancelledError | None = None

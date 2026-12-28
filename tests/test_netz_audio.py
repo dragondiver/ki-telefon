@@ -8,12 +8,15 @@ kein Ton auf dem Mac — ein echter websockets-Server auf 127.0.0.1.
 """
 
 import asyncio
+import base64
 import contextlib
+import hashlib
 import json
 
 import pytest
 import websockets
 
+from kitelefon import netz_audio
 from kitelefon.netz_audio import GeraetBesetzt, NetzAudioIO, VerleihFehler
 
 TOKEN = "test-token"
@@ -338,6 +341,7 @@ class HandWs:
         self.schliesst = asyncio.Event()
         self.close_weiter = asyncio.Event()
         self.zu = False
+        self.schliessversuche = 0
         self.antwort: asyncio.Future[str] = asyncio.get_running_loop().create_future()
 
     async def send(self, daten) -> None:
@@ -350,6 +354,7 @@ class HandWs:
         return await self.antwort
 
     async def close(self) -> None:
+        self.schliessversuche += 1
         self.schliesst.set()
         if self.close_haengt:
             await self.close_weiter.wait()
@@ -404,3 +409,123 @@ async def test_zweiter_abbruch_unterbricht_das_schliessen_nicht():
     with pytest.raises(asyncio.CancelledError):
         await task
     assert ws.zu
+
+
+@pytest.mark.asyncio
+async def test_abbruch_erst_beim_schliessen_wird_weitergereicht():
+    ws = HandWs(close_haengt=True)
+    task = asyncio.create_task(_hand_audio(ws).start_output())
+    await asyncio.wait_for(ws.wartet.wait(), 2.0)
+    ws.antwort.set_result(json.dumps({"type": "besetzt", "grund": "Radio"}))
+    await asyncio.wait_for(ws.schliesst.wait(), 2.0)
+    task.cancel()
+    await asyncio.sleep(0.05)
+    ws.close_weiter.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert ws.zu
+
+
+@pytest.mark.asyncio
+async def test_abbruch_beim_schliessen_schliesst_nicht_zweimal(monkeypatch):
+    """Ein haengendes close darf die Frist nur einmal kosten."""
+    monkeypatch.setattr(netz_audio, "ZURUECKGEBEN_TIMEOUT_S", 0.3)
+    ws = HandWs(close_haengt=True)
+    task = asyncio.create_task(_hand_audio(ws).start_output())
+    await asyncio.wait_for(ws.wartet.wait(), 2.0)
+    ws.antwort.set_result(json.dumps({"type": "besetzt", "grund": "Radio"}))
+    await asyncio.wait_for(ws.schliesst.wait(), 2.0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert ws.schliessversuche == 1
+
+
+async def _verliehen(ws: HandWs) -> NetzAudioIO:
+    audio = _hand_audio(ws)
+    ws.antwort.set_result(json.dumps({"type": "verliehen"}))
+    await audio.start_output()
+    return audio
+
+
+@pytest.mark.asyncio
+async def test_abbruch_beim_zurueckgeben_schliesst_trotzdem():
+    ws = HandWs()
+    audio = await _verliehen(ws)
+    ws.send_haengt = True
+    ws.sendet.clear()
+    task = asyncio.create_task(audio.stop())
+    await asyncio.wait_for(ws.sendet.wait(), 2.0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert ws.zu
+
+
+@pytest.mark.asyncio
+async def test_abbruch_beim_beenden_der_tasks_kommt_durch_und_schliesst():
+    ws = HandWs()
+    audio = await _verliehen(ws)
+    raeumt = asyncio.Event()
+    weiter = asyncio.Event()
+
+    async def zaeher_task():
+        try:
+            await asyncio.Event().wait()
+        finally:
+            raeumt.set()
+            await weiter.wait()
+
+    audio._sender.cancel()
+    audio._sender = asyncio.create_task(zaeher_task())
+    await asyncio.sleep(0)
+    task = asyncio.create_task(audio.stop())
+    await asyncio.wait_for(raeumt.wait(), 2.0)
+    task.cancel()
+    await asyncio.sleep(0.05)
+    weiter.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 2.0)
+    assert ws.zu
+
+
+@pytest.mark.asyncio
+async def test_schweigende_gegenseite_wird_nach_der_frist_gekappt(monkeypatch):
+    """Antwortet die Bridge nicht auf close, muss TCP trotzdem enden."""
+    monkeypatch.setattr(netz_audio, "ZURUECKGEBEN_TIMEOUT_S", 0.3)
+    ende = asyncio.Event()
+
+    async def bediene(reader, writer):
+        # WebSocket von Hand: Handshake beantworten, danach nur noch lesen.
+        kopf = (await reader.readuntil(b"\r\n\r\n")).decode()
+        schluessel = next(
+            z.split(":", 1)[1].strip()
+            for z in kopf.split("\r\n")
+            if z.lower().startswith("sec-websocket-key:")
+        )
+        annahme = base64.b64encode(
+            hashlib.sha1((schluessel + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()
+        ).decode()
+        writer.write(
+            (
+                "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
+                f"Connection: Upgrade\r\nSec-WebSocket-Accept: {annahme}\r\n\r\n"
+            ).encode()
+        )
+        antwort = json.dumps({"type": "besetzt", "grund": "Radio"}).encode()
+        writer.write(bytes([0x81, len(antwort)]) + antwort)
+        with contextlib.suppress(ConnectionError):
+            while await reader.read(1024):
+                pass
+        ende.set()
+        writer.close()
+
+    server = await asyncio.start_server(bediene, "127.0.0.1", 0)
+    try:
+        port = server.sockets[0].getsockname()[1]
+        with pytest.raises(GeraetBesetzt):
+            await NetzAudioIO(f"ws://127.0.0.1:{port}/verleih", TOKEN).start_output()
+        await asyncio.wait_for(ende.wait(), 2.0)
+    finally:
+        server.close()
+        await server.wait_closed()
