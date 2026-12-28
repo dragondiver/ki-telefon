@@ -42,8 +42,16 @@ REPO = Path(__file__).resolve().parents[3]
 ACCOUNT_NAMES = {"1": SPOTIFY_KONTEN[0], "2": SPOTIFY_KONTEN[1]}
 EVOKE_NAME = os.getenv("SPOTIFY_DEVICE_NAME", "Evoke Play")
 ANLAGE_NAME = os.getenv("SPOTIFY_DEVICE_NAME_ANLAGE", "Anlage")
-# Empty means: no name configured, take the only device of type "Computer".
-MAC_NAME = os.getenv("SPOTIFY_DEVICE_NAME_MAC", "").strip()
+# Stands in for the name when none is configured for the Mac: find_device then
+# takes the only device of type "Computer".
+MAC_BY_TYPE = "type:computer"
+
+
+def _mac_geraet(configured: str) -> str:
+    return configured.strip() or MAC_BY_TYPE
+
+
+MAC_NAME = _mac_geraet(os.getenv("SPOTIFY_DEVICE_NAME_MAC", ""))
 KNOWN_ACCOUNTS = list(dict.fromkeys(ACCOUNT_NAMES.values()))
 
 # Das Gerät ist ein Parameter des Werkzeugs, das Konto folgt der Person
@@ -71,10 +79,12 @@ DEVICE_NAMES: tuple[str, ...] = tuple(
 
 # The Mac is only removed as a place ("auf dem Mac"), never as a bare word:
 # "Fleetwood Mac" and "Mac Miller" are names. For the same reason MAC_NAME is
-# not part of DEVICE_NAMES (#121).
+# not part of DEVICE_NAMES. Applied only when the Mac is the chosen device, and
+# "am Rechner"/"am Computer" do not count: both occur in song titles (#121).
 _MAC_ORTSANGABE = re.compile(
-    r"\b(?:auf\s+(?:dem|den|meinem|meinen)|an\s+meinem|am)\s+"
-    r"(?:i?Mac(?:[\s-]?Book)?(?:\s+(?:Pro|Air|mini))?|Rechner|Computer)\b",
+    r"\b(?:(?:auf\s+(?:dem|den|meinem|meinen)|an\s+meinem)\s+(?:Rechner|Computer)"
+    r"|(?:auf\s+(?:dem|den|meinem|meinen)|an\s+meinem|am)\s+"
+    r"i?Mac(?:[\s-]?Book)?(?:\s+(?:Pro|Air|mini))?)\b",
     re.IGNORECASE,
 )
 
@@ -332,9 +342,9 @@ def _shortcuts_einmal_pruefen() -> None:
 _WORT = re.compile(r"\w+", re.UNICODE)
 
 
-def _ohne_geraetenamen(query: str) -> str:
+def _ohne_geraetenamen(query: str, geraet: str = STANDARD_GERAET) -> str:
     """Bekannte Lautsprechernamen (samt "auf dem/der/den" davor) aus dem Suchbegriff entfernen."""
-    text = _MAC_ORTSANGABE.sub(" ", query)
+    text = _MAC_ORTSANGABE.sub(" ", query) if geraet == "mac" else query
     for name in DEVICE_NAMES:
         muster = re.compile(
             r"(?:\b(?:auf|am|im)\s+(?:dem|der|den|die|das)?\s*)?\b" + re.escape(name) + r"\b",
@@ -676,13 +686,15 @@ class SpotifyAccount:
         )
         r.raise_for_status()
         devices = r.json().get("devices", [])
-        if name:
-            treffer = [d for d in devices if name.lower() in d["name"].lower()]
-        else:
+        if name == MAC_BY_TYPE:
             treffer = [d for d in devices if str(d.get("type", "")).lower() == "computer"]
             if len(treffer) > 1:
-                log.warning("[%s] several computers, none chosen: %s", self.account, treffer)
-                raise SpotifyMacUnklar([d["name"] for d in treffer])
+                namen = [d["name"] for d in treffer]
+                log.warning("[%s] several computers, none chosen: %s", self.account, namen)
+                raise SpotifyMacUnklar(namen)
+        else:
+            # An empty configured name matches nothing, not the first device.
+            treffer = [d for d in devices if name and name.lower() in d["name"].lower()]
         if treffer:
             return treffer[0]["id"]
         # Je Konto stehen nur die Geräte in der Liste, die es zuletzt selbst
@@ -690,7 +702,7 @@ class SpotifyAccount:
         log.warning(
             "[%s] device '%s' not found. Gerät an, im WLAN, von diesem Konto zuletzt benutzt?",
             self.account,
-            name or "type Computer",
+            name,
         )
         return None
 
@@ -746,7 +758,7 @@ class SpotifyAccount:
             log.error("play failed: %s %s", r.status_code, r.text)
             return False
         await self._verify_playback(client, context_uri=context_uri, device_name=device_name)
-        log.info("[%s] playing %s on %s", self.account, context_uri, device_name or "Mac")
+        log.info("[%s] playing %s on %s", self.account, context_uri, device_name)
         return True
 
     async def _verify_playback(
@@ -861,7 +873,7 @@ class SpotifyAccount:
             log.error("play failed: %s %s", r.status_code, r.text)
             return False
         await self._verify_playback(client, uris=uris, device_name=device_name)
-        log.info("[%s] playing %s on %s", self.account, uris, device_name or "Mac")
+        log.info("[%s] playing %s on %s", self.account, uris, device_name)
         return True
 
     async def search_tracks(self, client: httpx.AsyncClient, query: str) -> list[dict]:
@@ -1168,7 +1180,9 @@ async def _play_track(query: str, wer: str, geraet: str = STANDARD_GERAET) -> di
     return {"ok": False, "ack": "Kein Konto eingerichtet."}
 
 
-def _mix_wuensche(roh: object) -> tuple[list[tuple[str, str]], list[str]]:
+def _mix_wuensche(
+    roh: object, geraet: str = STANDARD_GERAET
+) -> tuple[list[tuple[str, str]], list[str]]:
     """The model's `titel` list as (title, artist) pairs, plus what was dropped.
 
     Dropped are unusable entries and the titles beyond MIX_MAX_TITEL.
@@ -1185,7 +1199,7 @@ def _mix_wuensche(roh: object) -> tuple[list[tuple[str, str]], list[str]]:
             for feld in ("titel", "kuenstler"):
                 wert = eintrag.get(feld)
                 if isinstance(wert, str):
-                    werte.append(_ohne_geraetenamen(wert))
+                    werte.append(_ohne_geraetenamen(wert, geraet))
         if len(werte) == 2 and all(werte):
             wuensche.append((werte[0], werte[1]))
         else:
@@ -1259,7 +1273,7 @@ async def _play_mix(thema: str, roh: object, wer: str, geraet: str = STANDARD_GE
 
     No playlist is created and nothing is saved to the library (#116).
     """
-    wuensche, kaputt = _mix_wuensche(roh)
+    wuensche, kaputt = _mix_wuensche(roh, geraet)
     if not wuensche:
         return {
             "ok": False,
@@ -1357,7 +1371,7 @@ async def handle_spotify_play(args: dict) -> dict:
         return await _spotify_play(args)
     except SpotifyMacUnklar as exc:
         # Raised by find_device below every kind and fallback; one place answers.
-        return {"ok": False, "ack": exc.ack, "grund": "geraet"}
+        return {"ok": False, "ack": exc.ack}
 
 
 async def _spotify_play(args: dict) -> dict:
@@ -1376,7 +1390,7 @@ async def _spotify_play(args: dict) -> dict:
 
     # "auf dem Evoke Play" ist der Lautsprecher, nicht der Name (telefon-ai#65).
     # Das Gerät kommt ausschließlich aus `geraet`, nie aus dem Suchbegriff.
-    wanted = _ohne_geraetenamen(roh)
+    wanted = _ohne_geraetenamen(roh, geraet)
     # For a mix, `playlist` is only the theme for the announcement: it is never
     # searched, so the Daylist refusal below does not apply to it.
     if kind == "mix":

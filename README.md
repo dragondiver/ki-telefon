@@ -133,12 +133,16 @@ the **Mac** through Spotify Connect. The device comes as the parameter `geraet`
 The Connect name of each device is set in `SPOTIFY_DEVICE_NAME`,
 `SPOTIFY_DEVICE_NAME_ANLAGE` and `SPOTIFY_DEVICE_NAME_MAC`.
 
-The Mac is used only when the caller names it ("on the Mac", "on my computer").
+The phone uses the Mac only when the caller names it ("on the Mac", "on my computer").
 Without `SPOTIFY_DEVICE_NAME_MAC`, the phone takes the only device of type
 Computer. If there are several (for example a web player), it says their names
 and plays nothing. The Mac is in the device list only while its Spotify app is
-open. If it is missing, the phone says so. The phone does not open the app and
-does not wake the Mac. With Spotify Duo (two accounts), the phone does
+open. If it is missing, the phone says so. Without
+`SPOTIFY_DEVICE_NAME_MAC`, an open web player counts as the Mac while the Mac
+app is closed. Setting the name prevents this. The phone does not open the app
+and does not wake the Mac.
+
+With Spotify Duo (two accounts), the phone does
 **not** recognize the caller by voice. A cascade decides who is calling:
 
 1. When the handset goes up: "Who is there?" The name is used for the whole conversation.

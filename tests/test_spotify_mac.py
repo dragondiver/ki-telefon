@@ -30,7 +30,7 @@ def konten(monkeypatch, tmp_path):
     monkeypatch.setattr(spotify, "_shortcuts_geprueft", True)
     monkeypatch.setattr(spotify, "VERIFY_WAIT", 0.0)
     # No name configured, whatever the machine running the tests has set.
-    monkeypatch.setitem(spotify.GERAETE, "mac", "")
+    monkeypatch.setitem(spotify.GERAETE, "mac", spotify.MAC_BY_TYPE)
 
     async def tok(self, client):
         return "tok"
@@ -158,7 +158,7 @@ async def test_configured_name_does_not_fall_back_to_the_type(monkeypatch):
     assert api.puts == []
 
 
-@pytest.mark.parametrize("name", ["", "MacBook"])
+@pytest.mark.parametrize("name", [spotify.MAC_BY_TYPE, "MacBook"])
 async def test_rejected_playback_names_the_mac(monkeypatch, name):
     Spotify(monkeypatch, [EVOKE, MAC], accepts=False)
     monkeypatch.setitem(spotify.GERAETE, "mac", name)
@@ -196,12 +196,17 @@ async def test_daylist_on_the_mac_does_not_deny_the_app(monkeypatch):
         ("Queen auf meinem Rechner", "Queen"),
         ("Queen auf meinem Computer", "Queen"),
         ("Queen am Mac", "Queen"),
+        ("Queen an meinem Rechner", "Queen"),
+        ("queen auf dem mac", "queen"),
+        ("Queen AUF MEINEM MACBOOK", "Queen"),
+        ("Am Computer", "Am Computer"),
+        ("Allein am Rechner", "Allein am Rechner"),
         ("Return of the Mac", "Return of the Mac"),
         ("Computer Love", "Computer Love"),
     ],
 )
 def test_only_the_place_is_removed_from_the_query(raw, expected):
-    assert spotify._ohne_geraetenamen(raw) == expected
+    assert spotify._ohne_geraetenamen(raw, "mac") == expected
 
 
 def test_mix_titles_and_artists_lose_the_place_only():
@@ -209,7 +214,8 @@ def test_mix_titles_and_artists_lose_the_place_only():
         [
             {"titel": "Dreams auf dem Mac", "kuenstler": "Fleetwood Mac"},
             {"titel": "Good News", "kuenstler": "Mac Miller auf meinem MacBook"},
-        ]
+        ],
+        "mac",
     )
 
     assert wishes == [("Dreams", "Fleetwood Mac"), ("Good News", "Mac Miller")]
@@ -220,3 +226,75 @@ def test_schema_and_prompt_offer_the_mac():
     geraet = SPOTIFY_PLAY_TOOL_SCHEMA["parameters"]["properties"]["geraet"]
     assert "mac" in geraet["enum"]
     assert "geraet='mac'" in SPOTIFY_SUFFIX
+
+
+@pytest.mark.parametrize("title", ["Am Computer", "Allein am Rechner", "Liebe auf dem Computer"])
+@pytest.mark.parametrize("kind", ["track", "mix"])
+@pytest.mark.parametrize("geraet", ["evoke", "anlage"])
+async def test_other_speakers_keep_titles_with_a_computer_in_them(monkeypatch, geraet, kind, title):
+    searched: list[str] = []
+
+    async def search_tracks(self, client, query):
+        searched.append(query)
+        return [{"uri": "spotify:track:g", "name": title, "artists": [{"name": "Grebe"}]}]
+
+    monkeypatch.setattr(SpotifyAccount, "search_tracks", search_tracks)
+    speaker = {"id": "s1", "name": spotify.GERAETE[geraet], "type": "Speaker"}
+    api = Spotify(monkeypatch, [speaker])
+    args = {"playlist": title, "kind": kind, "geraet": geraet}
+    if kind == "mix":
+        args["titel"] = [{"titel": title, "kuenstler": "Grebe"}]
+
+    result = await handle_spotify_play(args)
+
+    assert result["ok"] is True, result
+    assert searched == [title if kind == "track" else f"{title} Grebe"]
+    assert [p[0] for p in api.puts] == ["s1"]
+
+
+async def test_device_without_type_is_not_a_computer(monkeypatch):
+    api = Spotify(monkeypatch, [{"id": "x1", "name": "Unknown"}, MAC])
+
+    result = await handle_spotify_play({"playlist": "Mixtape", "wer": "Otto", "geraet": "mac"})
+
+    assert result["ok"] is True
+    assert [p[0] for p in api.puts] == ["m1"]
+
+
+@pytest.mark.parametrize("configured", ["", "   "])
+async def test_blank_mac_name_means_by_type(monkeypatch, configured):
+    api = Spotify(monkeypatch, [EVOKE, MAC])
+    monkeypatch.setitem(spotify.GERAETE, "mac", spotify._mac_geraet(configured))
+
+    result = await handle_spotify_play({"playlist": "Mixtape", "wer": "Otto", "geraet": "mac"})
+
+    assert result["ok"] is True
+    assert [p[0] for p in api.puts] == ["m1"]
+
+
+async def test_empty_speaker_name_does_not_pick_the_computer(monkeypatch):
+    api = Spotify(monkeypatch, [MAC, EVOKE])
+    monkeypatch.setitem(spotify.GERAETE, "anlage", "")
+
+    result = await handle_spotify_play({"playlist": "Mixtape", "wer": "Otto", "geraet": "anlage"})
+
+    assert result["ok"] is False
+    assert api.puts == []
+
+
+async def test_unknown_playlist_with_the_mac_missing_reports_the_mac(monkeypatch):
+    Spotify(monkeypatch, [EVOKE], playlist=False)
+
+    result = await handle_spotify_play({"playlist": "Dreams", "wer": "Otto", "geraet": "mac"})
+
+    assert result["ok"] is False
+    assert "Spotify-App geöffnet" in result["ack"]
+
+
+async def test_log_names_the_computers_without_ids(monkeypatch, caplog):
+    Spotify(monkeypatch, [MAC, WEB])
+
+    await handle_spotify_play({"playlist": "Mixtape", "wer": "Otto", "geraet": "mac"})
+
+    assert MAC["name"] in caplog.text
+    assert "'m1'" not in caplog.text

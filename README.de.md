@@ -92,8 +92,12 @@ Der Mac kommt nur dran, wenn der Anrufer ihn nennt („auf dem Mac“, „auf me
 Rechner“). Ohne `SPOTIFY_DEVICE_NAME_MAC` nimmt das Telefon das einzige Gerät
 vom Typ Computer. Gibt es mehrere (etwa einen Web-Player), nennt es die Namen
 und spielt nichts. Der Mac steht nur in der Geräteliste, solange dort die
-Spotify-App offen ist. Fehlt er, sagt das Telefon das. Es öffnet die App nicht
-und weckt den Mac nicht. Mit Spotify Duo
+Spotify-App offen ist. Fehlt er, sagt das Telefon das. Ohne
+`SPOTIFY_DEVICE_NAME_MAC` gilt ein offener Web-Player als Mac, wenn die Mac-App
+zu ist. Der gesetzte Name verhindert das. Das Telefon öffnet die App nicht und
+weckt den Mac nicht.
+
+Mit Spotify Duo
 (zwei Konten) erkennt das Telefon **nicht** an der Stimme, sondern in einer
 sauberen Kaskade, wer dran ist:
 
