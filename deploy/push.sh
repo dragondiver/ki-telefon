@@ -11,12 +11,25 @@
 # 12./13.09.2026). Ungepushte Zwischenstände testet man über einen gepushten
 # Branch, den man auf dem Pi auscheckt.
 #
-# Aufruf vom Mac aus: ZIEL=<host> deploy/push.sh
-#   ZIEL=…       Host des Pi, Pflicht (z. B. ZIEL=kitelefon.local)
-#   KLINGELN=0   Funktionsklingeln beim Neustart unterdrücken
+# Aufruf vom Mac aus: deploy/push.sh --ziel <host>
+#   --ziel …          Host des Pi, Pflicht (z. B. --ziel kitelefon.local)
+#   --ohne-klingeln   Funktionsklingeln beim Neustart unterdrücken
+# ZIEL=… und KLINGELN=0 als Variablen davor gehen auch.
 set -euo pipefail
 
-ZIEL=${ZIEL:?ZIEL fehlt, z. B. ZIEL=kitelefon.local deploy/push.sh}
+# Arguments win over the environment variables of the same name. An unknown argument stops the
+# script before it touches the Pi, so a typo never turns into a real deploy.
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --ziel)
+      case "${2:-}" in '' | -*) echo "Fehler: --ziel braucht einen Hostnamen." >&2; exit 2 ;; esac
+      ZIEL=$2; shift 2 ;;
+    --ohne-klingeln) KLINGELN=0; shift ;;
+    *) echo "Fehler: unbekanntes Argument $1 (erlaubt: --ziel HOST, --ohne-klingeln)." >&2; exit 2 ;;
+  esac
+done
+
+ZIEL=${ZIEL:?Ziel fehlt, z. B. deploy/push.sh --ziel kitelefon.local}
 KLINGELN=${KLINGELN:-1}
 
 # uv liegt auf dem Pi nur im PATH der Login-Shell, daher überall bash -lc.
@@ -58,7 +71,7 @@ vorher=$(pi "date +%F\ %T")
 
 if [ "$KLINGELN" = "1" ]; then
   echo "→ Dienst neu starten — das Telefon klingelt dabei einmal (Funktionstest)."
-  echo "  (KLINGELN=0 deploy/push.sh unterdrückt das.)  Fragt nach dem sudo-Passwort."
+  echo "  (--ohne-klingeln unterdrückt das.)  Fragt nach dem sudo-Passwort."
   ssh -t "$ZIEL" "sudo systemctl restart kitelefon"
 else
   echo "→ Dienst neu starten, ohne Klingeln. Fragt nach dem sudo-Passwort."

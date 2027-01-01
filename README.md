@@ -809,7 +809,7 @@ git -C ../sprachkurs fetch && git -C ../sprachkurs rev-parse origin/main
 uv lock && uv run --extra dev --group sprachkurs python -m pytest -q
 ```
 
-Do it as a PR in ki-telefon, then `ZIEL=<host> deploy/push.sh`. When you work on
+Do it as a PR in ki-telefon, then `deploy/push.sh --ziel <host>`. When you work on
 both repositories at the same time, link the local state as editable for a while
 (`uv pip install -e ../sprachkurs`, then `uv run --no-sync …`) and do not commit
 that.
@@ -826,7 +826,7 @@ PATH otherwise. `-t`, so that sudo can ask for the password.)
 
 `deploy/push.sh` does exactly this in one call from the Mac, with a safeguard:
 when telefon-ai on the Pi has uncommitted changes, it stops and does not
-overwrite them. `KLINGELN=0 ZIEL=<host> deploy/push.sh` suppresses the function
+overwrite them. `deploy/push.sh --ziel <host> --ohne-klingeln` suppresses the function
 ring at the restart.
 
 No rsync any more: a mirrored state looks like dozens of uncommitted changes on
