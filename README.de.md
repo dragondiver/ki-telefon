@@ -817,7 +817,7 @@ git -C ../sprachkurs fetch && git -C ../sprachkurs rev-parse origin/main
 uv lock && uv run --extra dev --group sprachkurs python -m pytest -q
 ```
 
-Als PR in ki-telefon, danach `ZIEL=<host> deploy/push.sh`. Wer an beiden Repos zugleich
+Als PR in ki-telefon, danach `deploy/push.sh --ziel <host>`. Wer an beiden Repos zugleich
 arbeitet, bindet den lokalen Stand vorübergehend editierbar ein —
 `uv pip install -e ../sprachkurs`, danach `uv run --no-sync …` — und
 committet das nicht.
@@ -834,7 +834,7 @@ PATH hat; `-t`, damit sudo nach dem Passwort fragen kann.)
 
 `deploy/push.sh` macht genau das in einem Aufruf vom Mac aus — mit
 Sicherung: Hat telefon-ai auf dem Pi uncommittete Änderungen, bricht es
-ab, statt sie zu überschreiben. `KLINGELN=0 ZIEL=<host> deploy/push.sh`
+ab, statt sie zu überschreiben. `deploy/push.sh --ziel <host> --ohne-klingeln`
 unterdrückt das Funktionsklingeln beim Neustart.
 
 Kein rsync mehr: Ein gespiegelter Stand sieht auf dem Pi wie Dutzende
