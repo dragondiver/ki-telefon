@@ -13,7 +13,7 @@ Gerät: kitelefon, `~/telefon-ai/.env`. Die Zeile `openai_model` ist am 14.12.20
 | Stelle | Zweck | Anbieter | Code | Gerät | Denken |
 |---|---|---|---|---|---|
 | `config.py` `openai_model` (`KITELEFON_OPENAI_MODEL`), `realtime.py` | Live-Gespräch am Telefon, alle Figuren außer Camille | OpenAI Realtime | `gpt-realtime-2.1` | `gpt-realtime-2.1` (1Password, geprüft 14.12.2026) | – |
-| `config.py` `sprachkurs_model` (`KITELEFON_SPRACHKURS_MODEL`) | Camille, Französisch-Sprachkurs am Telefon | OpenAI Realtime | `gpt-realtime-2.1-mini` | Default | – |
+| `config.py` `sprachkurs_model` (`KITELEFON_SPRACHKURS_MODEL`) | Camille, Französisch-Sprachkurs am Telefon und auf einem geliehenen Gerät (Küchen-Display) | OpenAI Realtime | `gpt-realtime-2.1-mini` | Default | – |
 | `realtime.py` `TRANSKRIPTIONS_MODELL` | Mitschrift der Gespräche für Protokoll und Auswertung | OpenAI | `gpt-transcribe` | wie Code | – |
 | `agents/websuche.py` | Schnelle Websuche mitten im Gespräch (Telefon und Elektra), Antwort in Sekunden | Anthropic | `claude-haiku-5-5` | wie Code | aus |
 | `agents/themenurteil.py` | Urteil, ob ein neuer Themenname zu einem vorhandenen Haushalts-Thema gehört | Anthropic | `claude-haiku-5-5` | wie Code | aus |

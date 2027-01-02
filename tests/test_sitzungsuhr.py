@@ -301,3 +301,54 @@ def test_pruefe_stille_nachfrage_user_speaking_reset():
     assert sollte is False
     assert new_still is None  # zurückgesetzt!
     assert new_nachfragen == 0  # zurückgesetzt!
+
+
+@pytest.mark.asyncio
+async def test_clock_stands_still_and_sends_nothing_while_paused():
+    """A lesson on the kitchen display can pause (remote_lesson.py)."""
+    session = FakeSession()
+    hangup = asyncio.Event()
+    lesson_time, paused = [0.0], [False]
+    uhr = Sitzungsuhr(
+        session,
+        hangup,
+        call=FakeCall(),
+        tick_s=0.005,
+        minute_s=1.0,
+        zeit=lambda: lesson_time[0],
+        pausiert=lambda: paused[0],
+    )
+    task = asyncio.create_task(uhr.run())
+    await asyncio.sleep(0.02)
+    paused[0] = True
+    lesson_time[0] = 17.5  # both phases are due, but nobody is there
+    await asyncio.sleep(0.05)
+    assert session.nachrichten == []
+    assert uhr.schluss_angesagt is False
+    paused[0] = False
+    await asyncio.sleep(0.05)
+    assert [t[:15] for t in session.nachrichten] == ["(PHASE_ACCURACY", "(SESSION_ENDING"]
+    assert uhr.schluss_angesagt is True
+    assert not hangup.is_set()
+    lesson_time[0] = 21.0
+    await asyncio.wait_for(task, timeout=1.0)
+    assert hangup.is_set() and uhr.ended_by == "timer"
+
+
+@pytest.mark.asyncio
+async def test_no_question_into_silence_when_switched_off():
+    session = FakeSessionMitZustand()
+    hangup = asyncio.Event()
+    uhr = Sitzungsuhr(
+        session,
+        hangup,
+        tick_s=0.005,
+        minute_s=100.0,
+        stille_nachfrage_s=0.01,
+        stille_nachfrage_max=0,
+    )
+    task = asyncio.create_task(uhr.run())
+    await asyncio.sleep(0.08)
+    hangup.set()
+    await task
+    assert session.nachrichten == []

@@ -5,6 +5,7 @@ import json
 
 import pytest
 
+from kitelefon.remote_lesson import LessonRefused
 from kitelefon.tools import ALL_TOOL_SCHEMAS
 from kitelefon.werkzeugdienst import FERN_WERKZEUGE, start_server
 
@@ -243,3 +244,90 @@ async def test_token_mit_umlaut(erwartet, gesendet, status):
         srv.close()
         await srv.wait_closed()
     assert roh.startswith(f"HTTP/1.1 {status} ".encode())
+
+
+# --- A lesson with Camille on a borrowed device (remote_lesson.py) ---
+
+
+class FakeLesson:
+    def __init__(self):
+        self.calls = []
+        self.refuse = None
+
+    def status(self):
+        return {"state": "listening"}
+
+    async def _do(self, *call):
+        if self.refuse:
+            raise LessonRefused(self.refuse)
+        self.calls.append(call)
+
+    async def start(self, device):
+        await self._do("start", device)
+
+    async def pause(self):
+        await self._do("pause")
+
+    async def resume(self):
+        await self._do("resume")
+
+    async def stop(self):
+        await self._do("stop")
+
+
+@pytest.fixture
+async def lesson_service():
+    async def no_tools(name, args):
+        raise AssertionError("no tool expected")
+
+    lesson = FakeLesson()
+    srv = await start_server(no_tools, host="127.0.0.1", port=0, token="geheim", lesson=lesson)
+    try:
+        yield srv.sockets[0].getsockname()[1], lesson
+    finally:
+        srv.close()
+        await srv.wait_closed()
+
+
+async def test_lesson_commands(lesson_service):
+    port, lesson = lesson_service
+    assert await _anfrage(port, "/lesson") == (200, {"state": "listening"})
+    for path, body in [
+        ("start", b""),
+        ("start", b'{"device": "buero"}'),
+        ("pause", b""),
+        ("resume", b""),
+        ("stop", b""),
+    ]:
+        status, answer = await _anfrage(port, f"/lesson/{path}", methode="POST", koerper=body)
+        assert (status, answer) == (200, {"state": "listening"})
+    assert lesson.calls == [
+        ("start", "kueche"),
+        ("start", "buero"),
+        ("pause",),
+        ("resume",),
+        ("stop",),
+    ]
+
+
+async def test_lesson_rejects(lesson_service):
+    port, lesson = lesson_service
+    assert (await _anfrage(port, "/lesson", token="falsch"))[0] == 401
+    assert (await _anfrage(port, "/lesson/start", methode="POST", token=None))[0] == 401
+    assert (await _anfrage(port, "/lesson/start"))[0] == 404  # GET must not start anything
+    assert (await _anfrage(port, "/lesson/status", methode="POST"))[0] == 404
+    assert (await _anfrage(port, "start", methode="POST"))[0] == 404
+    for body in (b"kaputt", b"[]", b'{"device": 3}', b'{"device": " "}', b"\xff"):
+        status, _ = await _anfrage(port, "/lesson/start", methode="POST", koerper=body)
+        assert status == 400, body
+    assert lesson.calls == []
+    lesson.refuse = "a lesson is already running"
+    status, answer = await _anfrage(port, "/lesson/start", methode="POST")
+    assert status == 409
+    assert answer == {"message": lesson.refuse, "lesson": {"state": "listening"}}
+
+
+async def test_without_a_lesson_the_paths_do_not_exist(dienst):
+    port, _ = dienst
+    assert (await _anfrage(port, "/lesson"))[0] == 404
+    assert (await _anfrage(port, "/lesson/start", methode="POST"))[0] == 404

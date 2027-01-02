@@ -36,7 +36,8 @@ ExecStart=/home/florian/.local/bin/uv run --no-sync python -m kitelefon
 # Python sofort, und eine Klingelspule koennte unter ~27 V bestromt
 # stehenbleiben.
 KillSignal=SIGINT
-TimeoutStopSec=10
+# A lesson on a borrowed device gets up to 15 s to be saved (remote_lesson.py).
+TimeoutStopSec=20
 # Das SIGINT geht an die ganze Control-Group, also stirbt auch der uv-Wrapper
 # daran: Exit 130 (128+SIGINT). Python darunter hat da schon sauber
 # aufgeraeumt. Ohne diese Zeile bucht systemd jeden normalen Stopp als

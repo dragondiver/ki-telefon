@@ -306,7 +306,7 @@ zu kopieren, stellt das Telefon seine Werkzeuge über HTTP bereit
 (`src/kitelefon/werkzeugdienst.py`): `GET /werkzeuge` liefert die
 Function-Calling-Schemas, `POST /werkzeuge/<name>` führt eines aus — mit
 denselben Handlern wie im Gespräch. Nicht dabei: `ergebnis_per_mail` (braucht
-einen laufenden Rückruf) und der Sprachkurs. Einschalten in der `.env`:
+einen laufenden Rückruf) und die Werkzeuge des Sprachkurses. Einschalten in der `.env`:
 
 ```
 KITELEFON_WERKZEUG_PORT=8081
@@ -315,6 +315,52 @@ KITELEFON_WERKZEUG_TOKEN=<geheim>     # derselbe Wert als RUNDFUNK_TELEFON_TOKEN
 
 Ohne Token startet der Dienst nicht — er führt Werkzeuge mit unseren
 Geheimnissen aus.
+
+### Französisch am Küchen-Display, ohne Hörer
+
+Camille spricht auch über ein Gerät, das die rundfunk-Bridge verleiht, zum
+Beispiel das Küchen-Display. Der Hörer ist daran nicht beteiligt und bleibt
+benutzbar. Die Stunde ist dieselbe wie bei Ziffer 3, mit demselben Modell,
+derselben Fehlerliste und derselben Auswertung. Der Code steht in
+`src/kitelefon/remote_lesson.py`. Die Befehle laufen über den Werkzeug-Dienst
+oben, mit demselben Port und Token. Nötig sind außerdem die beiden
+`KITELEFON_RUNDFUNK_*`-Werte aus dem nächsten Abschnitt.
+
+| Anfrage | Wirkung |
+|---|---|
+| `GET /lesson` | Stand |
+| `POST /lesson/start`, Inhalt `{"device": "kueche"}` | beginnt im Hintergrund. Ohne Inhalt ist das Gerät `kueche` |
+| `POST /lesson/pause` | schließt das Mikrofon und gibt das Gerät an die Bridge zurück |
+| `POST /lesson/resume` | leiht das Gerät wieder, Camille spricht weiter |
+| `POST /lesson/stop` | beendet die Stunde und speichert sie. Mit `KITELEFON_SPRACHKURS_ENQUEUE=true` folgt die Auswertung |
+
+Die Antwort ist immer der Stand: `state` (`off`, `starting`, `listening`,
+`thinking`, `speaking`, `paused`, `ended`), `reason`, `detail`, `caption`
+(Camilles letzter Satz), `device` und `elapsed_s` (ohne Pausen). Passt ein
+Befehl nicht zum Stand, kommt 409 mit einer `message`.
+
+Unterschiede zum Anruf:
+
+- Nach 2 Minuten Stille macht die Stunde Pause. Die Sitzungsuhr steht, und Elektra
+  antwortet in der Küche wieder. Camille fragt nicht nach 15 Sekunden, ob noch
+  jemand da ist.
+- Alle Pausen zusammen dauern höchstens 30 Minuten. Danach endet die Stunde und
+  wird gespeichert. So bleibt die Sitzung unter den 60 Minuten, nach denen OpenAI
+  sie schließt, denn die Stunde selbst dauert bis zu 21.
+- Ab Minute 17 leitet Camille den Abschluss ein. Von da an beenden 45 Sekunden
+  Stille die Stunde.
+- Geht das Gerät verloren, macht die Stunde Pause. `resume` leiht es wieder.
+- Läuft am Hörer ein Französisch-Anruf, antworten `start` und `resume` mit 409. Umgekehrt ist
+  nichts gesperrt: Ein Anruf bei Ziffer 3 während einer Stunde in der Küche ist
+  eine zweite Stunde.
+
+Ausprobieren auf dem Pi (Token aus der `.env`):
+
+```bash
+curl -s -X POST -H "X-Agent-Token: $TOKEN" http://127.0.0.1:8081/lesson/start
+curl -s -H "X-Agent-Token: $TOKEN" http://127.0.0.1:8081/lesson
+curl -s -X POST -H "X-Agent-Token: $TOKEN" http://127.0.0.1:8081/lesson/stop
+```
 
 ### Freisprechen über Elektra (rundfunk, #38)
 

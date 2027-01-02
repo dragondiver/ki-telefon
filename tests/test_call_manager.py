@@ -373,3 +373,16 @@ async def test_hangup_stops_dial_tone_immediately(tmp_path):
     assert cm.state == CallState.IDLE
     assert audio.stopped, "Audio muss beim Auflegen gestoppt werden"
     assert dialer.cancelled, "das Warten auf die Ziffer muss abgebrochen werden"
+
+
+def test_sprachkurs_laeuft_only_for_a_french_call():
+    """The kitchen display must not start a second lesson next to one at the handset."""
+    cm = CallManager.__new__(CallManager)
+    cm._current_role = {"name": "Camille", "sprachkurs": True}
+    cm._state = CallState.IDLE
+    assert cm.sprachkurs_laeuft is False  # the role stays set after the call
+    for state in (CallState.RINGBACK, CallState.IN_CALL):
+        cm._state = state
+        assert cm.sprachkurs_laeuft is True
+    cm._current_role = {"name": "Hein"}
+    assert cm.sprachkurs_laeuft is False

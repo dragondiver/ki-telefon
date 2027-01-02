@@ -303,7 +303,7 @@ and queue access. It offers its tools over HTTP instead
 (`src/kitelefon/werkzeugdienst.py`): `GET /werkzeuge` returns the
 function-calling schemas, `POST /werkzeuge/<name>` runs one, with the same
 handlers as in a conversation. Not included: `ergebnis_per_mail` (needs a
-running callback) and the language course. Switch it on in `.env`:
+running callback) and the tools of the language course. Switch it on in `.env`:
 
 ```
 KITELEFON_WERKZEUG_PORT=8081
@@ -311,6 +311,51 @@ KITELEFON_WERKZEUG_TOKEN=<secret>     # same value as RUNDFUNK_TELEFON_TOKEN on 
 ```
 
 Without a token, the service does not start. It runs tools with our secrets.
+
+### French on the kitchen display, without the handset
+
+Camille also talks through a device that the rundfunk bridge lends, for example
+the kitchen display. The handset is not involved and stays usable. The
+conversation is the same as at digit 3, with the same model, error list and
+evaluation. The code is `src/kitelefon/remote_lesson.py`. The commands go
+through the tool service above, with the same port and token. The commands also
+need the two `KITELEFON_RUNDFUNK_*` values from the next section.
+
+| Request | Effect |
+|---|---|
+| `GET /lesson` | status |
+| `POST /lesson/start`, body `{"device": "kueche"}` | starts in the background. Without a body the device is `kueche` |
+| `POST /lesson/pause` | closes the microphone and returns the device to the bridge |
+| `POST /lesson/resume` | borrows the device again, Camille continues |
+| `POST /lesson/stop` | ends the lesson and saves it. With `KITELEFON_SPRACHKURS_ENQUEUE=true` the evaluation follows |
+
+The answer is always the status: `state` (`off`, `starting`, `listening`,
+`thinking`, `speaking`, `paused`, `ended`), `reason`, `detail`, `caption`
+(Camille's last sentence), `device` and `elapsed_s` (without pauses). If a
+command does not fit the state, the answer is 409 with a `message`.
+
+Differences from a call:
+
+- After 2 minutes of silence the lesson pauses. The lesson clock stands still,
+  and Elektra answers again in the kitchen. Camille does not ask after 15 seconds
+  whether you are still there.
+- All pauses together last 30 minutes at most. After that the lesson ends and is
+  saved. This limit keeps the session below the 60 minutes after which OpenAI
+  closes it, because the lesson itself takes up to 21.
+- From minute 17 on, Camille leads to the end of the lesson. From then on, 45
+  seconds of silence end the lesson.
+- If the device is lost, the lesson pauses. `resume` borrows it again.
+- While a French call runs at the handset, `start` and `resume` answer 409. The other way
+  round is not blocked: a call to digit 3 during a lesson in the kitchen is a
+  second lesson.
+
+Try it on the Pi (take the token from `.env`):
+
+```bash
+curl -s -X POST -H "X-Agent-Token: $TOKEN" http://127.0.0.1:8081/lesson/start
+curl -s -H "X-Agent-Token: $TOKEN" http://127.0.0.1:8081/lesson
+curl -s -X POST -H "X-Agent-Token: $TOKEN" http://127.0.0.1:8081/lesson/stop
+```
 
 ### Hands-free through Elektra (rundfunk, #38)
 

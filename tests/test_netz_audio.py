@@ -31,6 +31,7 @@ class FakeBridge:
         self.besetzt = besetzt
         self.stumm = stumm  # nimmt `verleihen` an und antwortet nie
         self.angefragt = asyncio.Event()
+        self.anfragen: list[dict] = []  # every `verleihen`, one per connection
         self.empfangen: list[bytes | str] = []  # alles vom Client nach `verleihen`
         self.verliehen = asyncio.Event()
         self.geschlossen = asyncio.Event()
@@ -53,7 +54,8 @@ class FakeBridge:
             await ws.close(4401, "Token")
             return
         erste = json.loads(await ws.recv())
-        assert erste == {"type": "verleihen"}
+        self.anfragen.append(erste)
+        assert erste["type"] == "verleihen"
         self.angefragt.set()
         if self.stumm:
             await ws.wait_closed()
@@ -529,3 +531,16 @@ async def test_schweigende_gegenseite_wird_nach_der_frist_gekappt(monkeypatch):
     finally:
         server.close()
         await server.wait_closed()
+
+
+@pytest.mark.asyncio
+async def test_device_name_goes_to_the_bridge_only_when_given():
+    async with FakeBridge() as bridge:
+        for name in (None, "kueche"):
+            audio = NetzAudioIO(bridge.url, TOKEN, geraet=name)
+            await audio.start_output()
+            await audio.stop()
+        assert bridge.anfragen == [
+            {"type": "verleihen"},
+            {"type": "verleihen", "geraet": "kueche"},
+        ]

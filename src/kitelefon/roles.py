@@ -614,6 +614,10 @@ ROLES: list[Role] = [
 ]
 
 
+# The digit of the French course.
+SPRACHKURS_ZIFFER = 3
+
+
 def rolle_verfuegbar(digit: int) -> bool:
     """Gibt es zu dieser Ziffer eine Figur? Camille (Ziffer 3) nur mit Paket."""
     if not 1 <= digit <= 9:
