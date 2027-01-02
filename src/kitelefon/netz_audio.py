@@ -110,12 +110,16 @@ class NetzAudioIO:
         url: str,
         token: str,
         *,
+        geraet: str | None = None,
         verbinden: Verbinder | None = None,
         verleih_timeout_s: float = VERLEIH_TIMEOUT_S,
         uhr: Callable[[], float] = time.monotonic,
     ):
         self._url = url
         self._token = token
+        # Name of the device to borrow (the bridge has more than one). None lets
+        # the bridge choose, as before.
+        self._geraet = geraet
         self._verbinden = verbinden or _standard_verbinden
         self._verleih_timeout_s = verleih_timeout_s
         # Eigene Uhr statt time.monotonic direkt: Tests stellen sie vor, ohne
@@ -197,7 +201,10 @@ class NetzAudioIO:
     async def _verleihen(self, ws: Any) -> None:
         """`verleihen` schicken und die Antwort der Bridge auswerten."""
         try:
-            await ws.send(json.dumps({"type": "verleihen"}))
+            anfrage = {"type": "verleihen"}
+            if self._geraet is not None:
+                anfrage["geraet"] = self._geraet
+            await ws.send(json.dumps(anfrage))
             # asyncio.timeout statt wait_for: unter Python 3.11 verschluckt
             # wait_for den Abbruch, wenn die Antwort im selben Moment eintrifft.
             async with asyncio.timeout(self._verleih_timeout_s):

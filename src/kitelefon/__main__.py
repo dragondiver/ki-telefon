@@ -40,8 +40,10 @@ from kitelefon.haushalt import Haushalt
 from kitelefon.hookswitch import make_hookswitch
 from kitelefon.hookswitch.keyboard import KeyboardHookSwitch
 from kitelefon.memory import RoleMemory
+from kitelefon.netz_audio import NetzAudioIO
 from kitelefon.realtime import RealtimeSession, SessionState, open_websocket
-from kitelefon.roles import Role
+from kitelefon.remote_lesson import RemoteLesson
+from kitelefon.roles import SPRACHKURS_ZIFFER, Role, get_role, rolle_verfuegbar
 from kitelefon.rueckruf import start_server as start_rueckruf_server
 from kitelefon.sprachkurs_call import (
     SprachkursNichtVerfuegbar,
@@ -353,6 +355,14 @@ class _Lazy:
         if self._inner:
             await self._inner.send_mic_frame(pcm)
 
+    async def pause(self) -> None:
+        if self._inner:
+            await self._inner.pause()
+
+    async def resume(self, hinweis: str) -> None:
+        if self._inner:
+            await self._inner.resume(hinweis)
+
 
 def _kurs_beim_start_melden() -> bool:
     """Eine Warnzeile, wenn der Franzoesischkurs fehlt. True = Kurs ist da."""
@@ -371,6 +381,67 @@ async def _kurs_spool_nachtragen(settings: Any, queue: Any) -> None:
         log.info("Sprachkurs-Spool nachgetragen: %s", ergebnis)
     except Exception:
         log.exception("Sprachkurs-Spool-Replay fehlgeschlagen")
+
+
+async def sprachkurs_abschliessen(
+    session: Any,
+    verlauf: list[tuple[str, str]],
+    *,
+    settings: Any,
+    queue: Any,
+    dauer_s: float | None = None,
+) -> None:
+    """Close a lesson in the database and queue its evaluation.
+
+    Used for the handset and for a lesson on a borrowed device
+    (remote_lesson.py). The latter passes its duration, because pauses do not
+    count.
+    """
+    call = getattr(session, "sprachkurs_call", None)
+    if call is None:
+        # Session nie richtig aufgebaut (z.B. SprachkursNichtVerfuegbar
+        # waehrend des Aufbaus) — nichts zum Abschliessen da.
+        log.warning("Sprachkurs: kein Sitzungskontext zum Abschliessen")
+        return
+    uhr = getattr(session, "uhr", None)
+    ended_by = uhr.ended_by if uhr is not None else "hangup"
+    anrufer_s, ki_s = getattr(session, "sprechzeiten", (0.0, 0.0))
+    gesamt = anrufer_s + ki_s
+    ratio = round(anrufer_s / gesamt, 3) if gesamt > 0 else None
+    if dauer_s is None:
+        dauer_s = getattr(session, "dauer_s", gesamt)
+    # Ein sofortiger Auflegen/Transport-Fehler kann verlauf == [] lassen
+    # — trotzdem soll die Sitzung abgeschlossen (oder gespoolt) werden,
+    # statt fuer immer offen zu bleiben. transcript=None statt "" macht
+    # das im Datensatz sichtbar.
+    transcript = "\n".join(f"{wer}: {text}" for wer, text in verlauf) if verlauf else None
+    # call.abschliessen() greift synchron auf Postgres zu — mit
+    # asyncio.to_thread() blockiert das nicht den Event-Loop, waehrend
+    # noch andere Anrufe/Rueckrufe bearbeitet werden koennten.
+    ergebnis = await asyncio.to_thread(
+        call.abschliessen,
+        duration_s=int(dauer_s),
+        speech_ratio_learner=ratio,
+        ended_by=ended_by,
+        transcript=transcript,
+    )
+    if ergebnis.get("gespoolt"):
+        log.info("Sprachkurs-Sitzung gespoolt: %s", ergebnis.get("spool"))
+    else:
+        log.info(
+            "Sprachkurs-Sitzung #%s abgeschlossen (ended_by=%s)",
+            ergebnis.get("session_id"),
+            ended_by,
+        )
+    if settings.sprachkurs_enqueue and not ergebnis.get("gespoolt"):
+        queue.enqueue(
+            agent_type="sprachkurs_auswertung",
+            description="Französisch-Sitzung auswerten",
+            deliver_via="email",
+            deliver_to=settings.sprachkurs_lernende.lower(),
+            payload={"session_id": call.session_id},
+            konsument="sprachkurs",
+        )
 
 
 async def _async_main() -> None:
@@ -525,52 +596,9 @@ async def _async_main() -> None:
         # hier vorfinden und dessen Transkript faelschlich der vorherigen,
         # laengst abgeschlossenen Sitzung zuordnen.
         session = _sprachkurs_session_holder.pop("session", None)
-        call = getattr(session, "sprachkurs_call", None)
-        if call is None:
-            # Session nie richtig aufgebaut (z.B. SprachkursNichtVerfuegbar
-            # waehrend des Aufbaus) — nichts zum Abschliessen da.
-            log.warning("Sprachkurs: kein Sitzungskontext zum Abschliessen")
-            return
-        uhr = getattr(session, "uhr", None)
-        ended_by = uhr.ended_by if uhr is not None else "hangup"
-        anrufer_s, ki_s = getattr(session, "sprechzeiten", (0.0, 0.0))
-        gesamt = anrufer_s + ki_s
-        ratio = round(anrufer_s / gesamt, 3) if gesamt > 0 else None
-        dauer_s = getattr(session, "dauer_s", gesamt)
-        # Ein sofortiger Auflegen/Transport-Fehler kann verlauf == [] lassen
-        # — trotzdem soll die Sitzung abgeschlossen (oder gespoolt) werden,
-        # statt fuer immer offen zu bleiben. transcript=None statt "" macht
-        # das im Datensatz sichtbar.
-        transcript = "\n".join(f"{wer}: {text}" for wer, text in verlauf) if verlauf else None
-        # call.abschliessen() greift synchron auf Postgres zu — mit
-        # asyncio.to_thread() blockiert das nicht den Event-Loop, waehrend
-        # noch andere Anrufe/Rueckrufe bearbeitet werden koennten.
-        ergebnis = await asyncio.to_thread(
-            call.abschliessen,
-            duration_s=int(dauer_s),
-            speech_ratio_learner=ratio,
-            ended_by=ended_by,
-            transcript=transcript,
-        )
-        if ergebnis.get("gespoolt"):
-            log.info("Sprachkurs-Sitzung gespoolt: %s", ergebnis.get("spool"))
-        else:
-            log.info(
-                "Sprachkurs-Sitzung #%s abgeschlossen (ended_by=%s)",
-                ergebnis.get("session_id"),
-                ended_by,
-            )
-        if settings.sprachkurs_enqueue and not ergebnis.get("gespoolt"):
-            queue.enqueue(
-                agent_type="sprachkurs_auswertung",
-                description="Französisch-Sitzung auswerten",
-                deliver_via="email",
-                deliver_to=settings.sprachkurs_lernende.lower(),
-                payload={"session_id": call.session_id},
-                konsument="sprachkurs",
-            )
+        await sprachkurs_abschliessen(session, verlauf, settings=settings, queue=queue)
 
-    def open_session(role: Role, on_audio, tool_handler):
+    def open_session(role: Role, on_audio, tool_handler, holder=_sprachkurs_session_holder):
         # Lazily open the websocket inside an async helper. Rolle 3 nutzt
         # ihr eigenes (kleineres) Modell, siehe settings.sprachkurs_model —
         # das muss schon beim Verbindungsaufbau feststehen, denn das Modell
@@ -589,7 +617,7 @@ async def _async_main() -> None:
             settings=settings,
             memory=memory,
             haushalt=haushalt,
-            sprachkurs_session_holder=_sprachkurs_session_holder,
+            sprachkurs_session_holder=holder,
         )
 
     cm = CallManager(
@@ -615,6 +643,31 @@ async def _async_main() -> None:
         haushalt=haushalt,
         websuche_max_pro_tag=settings.websuche_max_pro_tag,
         wohnort=settings.wohnort,
+    )
+
+    def lesson_unavailable() -> str | None:
+        if not rolle_verfuegbar(SPRACHKURS_ZIFFER):
+            return "the course is not installed"
+        if not settings.rundfunk_verleih_url:
+            return "no bridge configured (KITELEFON_RUNDFUNK_VERLEIH_URL)"
+        if cm.sprachkurs_laeuft:
+            return "a lesson is running at the handset"
+        return None
+
+    async def finish_lesson(session: Any, verlauf: list[tuple[str, str]], dauer_s: float) -> None:
+        await sprachkurs_abschliessen(
+            session, verlauf, settings=settings, queue=queue, dauer_s=dauer_s
+        )
+
+    lesson = RemoteLesson(
+        open_session=lambda on_audio, holder: open_session(
+            get_role(SPRACHKURS_ZIFFER), on_audio, cm.werkzeug_ausfuehren, holder
+        ),
+        make_audio=lambda device: NetzAudioIO(
+            settings.rundfunk_verleih_url, settings.rundfunk_agent_token, geraet=device
+        ),
+        finish=finish_lesson,
+        unavailable=lesson_unavailable,
     )
 
     rueckruf_server = None
@@ -662,6 +715,7 @@ async def _async_main() -> None:
                 host=settings.werkzeug_host,
                 port=settings.werkzeug_port,
                 token=settings.werkzeug_token,
+                lesson=lesson,
             )
         except OSError as e:
             log.error("Werkzeug-Dienst nicht gestartet: %s", e)
@@ -686,6 +740,8 @@ async def _async_main() -> None:
         spool_task.cancel()
         if anrufzaehler_task is not None:
             anrufzaehler_task.cancel()
+        # Last, because it may take seconds: the bell coil must be off before.
+        await lesson.shutdown()
 
 
 def main() -> None:

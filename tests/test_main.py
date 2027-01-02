@@ -7,7 +7,11 @@ naechsten Anruf warten — deshalb wird beim Start explizit nachgespuelt.
 """
 
 import asyncio
+from types import SimpleNamespace
 
+import pytest
+
+from kitelefon import __main__ as main_modul
 from kitelefon.__main__ import _gepufferte_aufgaben_nachspuelen, _Lazy
 from kitelefon.roles import ROLES
 from kitelefon.tasks import RemoteTaskQueue, TaskQueue
@@ -190,3 +194,66 @@ async def test_sprachkurs_bleibt_bei_server_vad_mit_pause_je_level(monkeypatch):
     assert _KapselSession.kwargs["vad_type"] == "server_vad"
     assert _KapselSession.kwargs["vad_silence_ms"] == 2500
     assert "vad_eagerness" not in _KapselSession.kwargs
+
+
+# --- Closing a lesson, shared by handset and borrowed device ---
+
+
+class _ClosingCall:
+    session_id = 7
+
+    def __init__(self, spooled=False):
+        self.spooled = spooled
+        self.closed = []
+
+    def abschliessen(self, **fields):
+        self.closed.append(fields)
+        return {"gespoolt": self.spooled, "session_id": self.session_id}
+
+
+class _Tasks:
+    def __init__(self):
+        self.tasks = []
+
+    def enqueue(self, **fields):
+        self.tasks.append(fields)
+
+
+def _closed_session(call):
+    return SimpleNamespace(
+        sprachkurs_call=call,
+        uhr=SimpleNamespace(ended_by="timer"),
+        sprechzeiten=(30.0, 10.0),
+        dauer_s=900.0,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("given", "stored"), [(None, 900), (600.4, 600)])
+async def test_closing_stores_the_lesson_and_queues_the_evaluation(given, stored):
+    call, queue = _ClosingCall(), _Tasks()
+    settings = SimpleNamespace(sprachkurs_enqueue=True, sprachkurs_lernende="Paula")
+    await main_modul.sprachkurs_abschliessen(
+        _closed_session(call),
+        [("Camille", "Salut !"), ("Anrufer", "Bonjour")],
+        settings=settings,
+        queue=queue,
+        dauer_s=given,
+    )
+    assert call.closed == [
+        {
+            "duration_s": stored,
+            "speech_ratio_learner": 0.75,
+            "ended_by": "timer",
+            "transcript": "Camille: Salut !\nAnrufer: Bonjour",
+        }
+    ]
+    assert [t["payload"] for t in queue.tasks] == [{"session_id": 7}]
+
+
+@pytest.mark.asyncio
+async def test_closing_without_a_session_does_nothing():
+    queue = _Tasks()
+    settings = SimpleNamespace(sprachkurs_enqueue=True, sprachkurs_lernende="Paula")
+    await main_modul.sprachkurs_abschliessen(None, [], settings=settings, queue=queue)
+    assert queue.tasks == []

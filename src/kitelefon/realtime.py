@@ -131,6 +131,8 @@ class RealtimeSession:
         self._anrufer_sprech_s = 0.0
         self._ki_sprech_s = 0.0
         self._anrufer_sprach_ab: float | None = None
+        # Set while a lesson is paused (remote_lesson.py): no new answers.
+        self._pausiert = False
 
     @property
     def state(self) -> SessionState:
@@ -169,6 +171,32 @@ class RealtimeSession:
 
     def disable_mic(self) -> None:
         self._mic_enabled.clear()
+
+    async def pause(self) -> None:
+        """Hold the conversation without closing it: mic shut, no answers.
+
+        Whatever the learner was saying is dropped, and her speaking time stops
+        here. Otherwise a pause in mid-sentence would count as speech.
+        """
+        self._pausiert = True
+        self.disable_mic()
+        self._antwort_faellig = False
+        self._begruessung_ausstehend = False
+        if self._anrufer_sprach_ab is not None:
+            self._anrufer_sprech_s += self._jetzt() - self._anrufer_sprach_ab
+            self._anrufer_sprach_ab = None
+        if self._state is SessionState.ASSISTANT_RESPONDING:
+            # The state stays: response.done is still to come and frees the turn.
+            await self._transport.send(json.dumps({"type": "response.cancel"}))
+        elif self._state is SessionState.USER_SPEAKING:
+            self._transition(SessionState.LISTENING)
+        await self._transport.send(json.dumps({"type": "input_audio_buffer.clear"}))
+
+    async def resume(self, hinweis: str) -> None:
+        """Open the mic again. `hinweis` tells the model to take up the thread."""
+        self._pausiert = False
+        self.enable_mic()
+        await self.nachfassen(hinweis)
 
     async def run(self) -> None:
         self._transition(SessionState.CONNECTED)
@@ -311,6 +339,9 @@ class RealtimeSession:
             self._transition(SessionState.ASSISTANT_RESPONDING)
             if etype == "response.created":
                 self._antwort_melden("beginn")
+                if self._pausiert:
+                    # The server had already accepted the turn when the pause came.
+                    await self._transport.send(json.dumps({"type": "response.cancel"}))
         elif etype == "response.output_audio.done":
             self._transition(SessionState.LISTENING)
         elif etype == "response.done":
@@ -447,6 +478,10 @@ class RealtimeSession:
         await self._antworten_lassen()
 
     async def _antworten_lassen(self) -> None:
+        if self._pausiert:
+            # A tool may finish during a pause. Its result is in the conversation,
+            # resume() asks for the next answer.
+            return
         if self._state is SessionState.ASSISTANT_RESPONDING:
             # Nicht verwerfen, sondern vormerken: gpt-realtime-mini setzt
             # nach einem Werkzeugergebnis NICHT von selbst fort. Ohne das

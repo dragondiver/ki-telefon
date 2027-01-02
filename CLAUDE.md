@@ -37,6 +37,10 @@ Spec und Pläne: `sprachkurs/docs/superpowers/`. Eckpunkte im Code hier:
 - Rolle 3 hat `sprachkurs=True`: eigener Prompt-Bypass in
   `full_instructions`, eigene `tool_schemas` (note_error, get_news_fr,
   get_weather), Modell über `KITELEFON_SPRACHKURS_MODEL`
+- `remote_lesson.py` — dieselbe Stunde ohne Hörer auf einem geliehenen Gerät
+  (Küchen-Display), gesteuert über `/lesson` im Werkzeug-Dienst. Unabhängig vom
+  `CallManager`, eigene Pausen, gemeinsamer Abschluss `sprachkurs_abschliessen`
+  in `__main__.py`
 - Camille ist von Autocall und Rückruf-Botendienst ausgeschlossen (bewusst)
 - `KITELEFON_SPRACHKURS_ENQUEUE` ist standardmäßig aus (`config.py`). heim-agent
   filtert die Queue inzwischen nach `konsument`

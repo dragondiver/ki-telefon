@@ -176,6 +176,9 @@ class Sitzungsuhr:
         tick_s: float = 5.0,
         minute_s: float = 60.0,
         stille_nachfrage_s: float = STILLE_NACHFRAGE_S,
+        stille_nachfrage_max: int = STILLE_NACHFRAGE_MAX,
+        zeit: Callable[[], float] | None = None,
+        pausiert: Callable[[], bool] | None = None,
     ):
         self._session = session
         # `call` kommt haeufig noch nicht mit: start_sprachkurs_call() laeuft
@@ -188,7 +191,13 @@ class Sitzungsuhr:
         self._tick_s = tick_s
         self._minute_s = minute_s
         self._stille_nachfrage_s = stille_nachfrage_s
+        self._stille_nachfrage_max = stille_nachfrage_max
+        # A lesson on a kitchen display can pause (remote_lesson.py). `zeit` then
+        # stands still, and no event goes out while `pausiert()` is true.
+        self._zeit = zeit
+        self._pausiert = pausiert
         self.ended_by = "hangup"
+        self.schluss_angesagt = False  # SESSION_ENDING has been sent
 
     def _aufloesen_call(self) -> None:
         if self._call is None:
@@ -228,7 +237,7 @@ class Sitzungsuhr:
                 return False, jetzt, nachfragen
             elif (
                 jetzt - still_seit >= self._stille_nachfrage_s
-                and nachfragen < self.STILLE_NACHFRAGE_MAX
+                and nachfragen < self._stille_nachfrage_max
             ):
                 # Nachfrage fällig
                 return True, jetzt, nachfragen + 1
@@ -237,16 +246,18 @@ class Sitzungsuhr:
                 return False, still_seit, nachfragen
 
     async def run(self) -> None:
-        loop = asyncio.get_running_loop()
-        start = loop.time()
+        zeit = self._zeit or asyncio.get_running_loop().time
+        start = zeit()
         accuracy_gesendet = ending_gesendet = talk_less_gesendet = False
         still_seit: float | None = None
         nachfragen = 0
         while not self._hangup.is_set():
             await asyncio.sleep(self._tick_s)
+            if self._pausiert is not None and self._pausiert():
+                continue
             self._aufloesen_call()
-            minuten = (loop.time() - start) / self._minute_s
-            jetzt = loop.time()
+            jetzt = zeit()
+            minuten = (jetzt - start) / self._minute_s
 
             # Phase-Events blockieren Stille-Nachfrage (17.08.-Bug)
             phase_ereignis = False
@@ -295,7 +306,7 @@ class Sitzungsuhr:
                 await self._einspeisen(text)
 
             if not ending_gesendet and minuten >= self.SESSION_ENDING_MIN:
-                ending_gesendet = True
+                ending_gesendet = self.schluss_angesagt = True
                 phase_ereignis = True
                 log.info("Sitzungsuhr: SESSION_ENDING ausgeloest")
                 await self._einspeisen(
@@ -313,7 +324,7 @@ class Sitzungsuhr:
             )
             if sollte_nachfragen:
                 log.info(
-                    "Sitzungsuhr: Stille-Nachfrage %d/%d", nachfragen, self.STILLE_NACHFRAGE_MAX
+                    "Sitzungsuhr: Stille-Nachfrage %d/%d", nachfragen, self._stille_nachfrage_max
                 )
                 await self._einspeisen(
                     "(Die Lernende schweigt schon eine Weile. Frag kurz "
@@ -505,6 +516,15 @@ class CallManager:
     @property
     def state(self) -> CallState:
         return self._state
+
+    @property
+    def sprachkurs_laeuft(self) -> bool:
+        """Is a French lesson running at the handset right now?"""
+        return (
+            self._state in (CallState.RINGBACK, CallState.IN_CALL)
+            and self._current_role is not None
+            and bool(self._current_role.get("sprachkurs"))
+        )
 
     @property
     def freisprechen_aktiv(self) -> bool:

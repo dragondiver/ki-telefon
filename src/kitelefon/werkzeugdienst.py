@@ -19,8 +19,25 @@ Bewusst ohne Web-Framework, wie `rueckruf.py`: zwei Routen, stdlib reicht.
 Nicht fernbedienbar ist `ergebnis_per_mail` — es braucht einen laufenden
 Rückruf am Telefon; ebenso `freisprechen`/`hoerer_zurueck` (#38), die den
 Audioweg eines laufenden Gesprächs umlegen. `per_mail_schicken` (#59) ist
-seit #63 dabei: Elektra darf einen Text aus dem Gespräch per Mail schicken. Der Sprachkurs (Camille) ebenfalls nicht: seine Werkzeuge
-hängen am Gesprächszustand (`sprachkurs_call.py`), das ist ein eigener Schritt.
+seit #63 dabei: Elektra darf einen Text aus dem Gespräch per Mail schicken.
+Die Werkzeuge des Sprachkurses (Camille) fehlen ebenfalls: sie hängen am
+Gesprächszustand (`sprachkurs_call.py`).
+
+A lesson with Camille on a device of the bridge (`remote_lesson.py`) is started
+and steered here too, with the same token:
+
+    GET  /lesson          -> status
+    POST /lesson/start    {"device": "kueche"}  -> status, starts in the background
+    POST /lesson/pause    -> status, the device goes back to the bridge
+    POST /lesson/resume   -> status, borrows the device again
+    POST /lesson/stop     -> status, closes and evaluates the lesson
+
+    status: {"state": "off|starting|listening|thinking|speaking|paused|ended",
+             "reason": "…", "detail": "…", "caption": "…", "device": "…",
+             "elapsed_s": 0}
+    409 the request does not fit the state, {"message": "…", "lesson": status}
+
+Who starts the lesson (a page, a recipe, a voice command) makes no difference.
 """
 
 import asyncio
@@ -28,6 +45,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable
 
+from kitelefon.remote_lesson import LessonRefused, RemoteLesson
 from kitelefon.rueckruf import _Fehler, koerper_laenge, token_gleich
 from kitelefon.tools import ALL_TOOL_SCHEMAS, NUR_NAME_LOGGEN
 
@@ -40,6 +58,10 @@ BODY_TIMEOUT_S = 10.0
 NUR_AM_TELEFON = {"ergebnis_per_mail", "freisprechen", "hoerer_zurueck"}
 FERN_WERKZEUGE = [s["name"] for s in ALL_TOOL_SCHEMAS if s["name"] not in NUR_AM_TELEFON]
 
+LESSON_COMMANDS = ("start", "pause", "resume", "stop")
+# The bridge's name for the kitchen display, used when the caller names no device.
+LESSON_DEVICE = "kueche"
+
 Ausfuehren = Callable[[str, dict], Awaitable[dict]]
 
 
@@ -50,6 +72,7 @@ def _antwort(status: int, daten: dict) -> bytes:
         401: "Unauthorized",
         404: "Not Found",
         405: "Method Not Allowed",
+        409: "Conflict",
         411: "Length Required",
         413: "Content Too Large",
     }
@@ -84,7 +107,34 @@ async def _lies(reader: asyncio.StreamReader) -> tuple[str, str, dict[str, str],
     return methode, pfad.split("?", 1)[0], kopfzeilen, koerper
 
 
-def make_handler(ausfuehren: Ausfuehren, *, token: str):
+async def _lesson_command(lesson: RemoteLesson, command: str, body: bytes) -> bytes:
+    """Run one of LESSON_COMMANDS and answer with the status."""
+    try:
+        args = json.loads(body.decode("utf-8") or "{}")
+        if not isinstance(args, dict):
+            raise ValueError("JSON object expected")
+        device = args.get("device", LESSON_DEVICE)
+        if not isinstance(device, str) or not device.strip():
+            raise ValueError("device must be a name")
+    except ValueError as e:  # UnicodeDecodeError and JSONDecodeError are ValueErrors
+        return _antwort(400, {"message": f"invalid body: {e}"})
+    log.info("Lesson command: %s", command)
+    try:
+        if command == "start":
+            await lesson.start(device.strip())
+        elif command == "pause":
+            await lesson.pause()
+        elif command == "resume":
+            await lesson.resume()
+        else:
+            await lesson.stop()
+    except LessonRefused as e:
+        log.info("Lesson command %s refused: %s", command, e)
+        return _antwort(409, {"message": str(e), "lesson": lesson.status()})
+    return _antwort(200, lesson.status())
+
+
+def make_handler(ausfuehren: Ausfuehren, *, token: str, lesson: RemoteLesson | None = None):
     schemas = [s for s in ALL_TOOL_SCHEMAS if s["name"] in FERN_WERKZEUGE]
 
     async def behandle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -101,6 +151,15 @@ def make_handler(ausfuehren: Ausfuehren, *, token: str):
                 return
             if not token or not token_gleich(kopf.get("x-agent-token", ""), token):
                 writer.write(_antwort(401, {"message": "Token fehlt oder stimmt nicht"}))
+            elif lesson is not None and pfad.rstrip("/") == "/lesson" and methode == "GET":
+                writer.write(_antwort(200, lesson.status()))
+            elif (
+                lesson is not None
+                and methode == "POST"
+                and pfad.startswith("/lesson/")
+                and pfad.removeprefix("/lesson/") in LESSON_COMMANDS
+            ):
+                writer.write(await _lesson_command(lesson, pfad.removeprefix("/lesson/"), koerper))
             elif pfad.rstrip("/") == "/werkzeuge" and methode == "GET":
                 writer.write(_antwort(200, {"werkzeuge": schemas}))
             elif pfad.startswith("/werkzeuge/") and methode == "POST":
@@ -151,9 +210,16 @@ def make_handler(ausfuehren: Ausfuehren, *, token: str):
 
 
 async def start_server(
-    ausfuehren: Ausfuehren, *, host: str, port: int, token: str
+    ausfuehren: Ausfuehren,
+    *,
+    host: str,
+    port: int,
+    token: str,
+    lesson: RemoteLesson | None = None,
 ) -> asyncio.AbstractServer:
-    server = await asyncio.start_server(make_handler(ausfuehren, token=token), host, port)
+    server = await asyncio.start_server(
+        make_handler(ausfuehren, token=token, lesson=lesson), host, port
+    )
     log.info(
         "Werkzeug-Dienst auf %s:%d (%d Werkzeuge, Token: %s)",
         host,
